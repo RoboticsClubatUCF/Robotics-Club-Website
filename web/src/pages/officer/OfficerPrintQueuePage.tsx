@@ -669,7 +669,7 @@ function QueueRow({
   const sliced = request.slicedWith !== null
   const typed = chargedOn(request, draft)
   const over =
-    request.allowance && typed !== null
+    request.allowance && typed !== null && !prepaid(request)
       ? roundGrams(typed - request.allowance.remainingGrams)
       : 0
   const field = 'select border-rule bg-base-200 h-8 min-h-8 py-0 text-[12px]'

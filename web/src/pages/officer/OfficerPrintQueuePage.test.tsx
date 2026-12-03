@@ -865,6 +865,20 @@ describe('going past somebody’s allowance', () => {
     expect(await screen.findByText(/20 g past what rowan chen/i)).toBeInTheDocument()
   })
 
+  it('does not warn about a plate its owner paid for', async () => {
+    vi.stubGlobal(
+      'fetch',
+      stubFetch({ '/officer/print-queue': [{ ...nearlySpent(), fee: { paidCents: 500, dueCents: 0 } }] }),
+    )
+
+    renderPage()
+    expect(await screen.findByText(/paid \$5 past the allowance/i)).toBeInTheDocument()
+
+    typeGrams('40')
+
+    expect(screen.queryByText(/past what rowan chen/i)).not.toBeInTheDocument()
+  })
+
   /** Both numbers in the box, which is the thing `window.confirm` had nowhere
       to put. */
   it('puts the overage in the confirmation too, and sends the override', async () => {
