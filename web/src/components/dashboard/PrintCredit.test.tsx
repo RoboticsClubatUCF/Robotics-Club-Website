@@ -59,6 +59,27 @@ describe('PrintCredit', () => {
     expect(screen.getByText('+$5')).toBeInTheDocument()
   })
 
+  it('draws free and held credit as one bar, with the grams the free part buys', async () => {
+    vi.stubGlobal('fetch', stubFetch({ '/print/credit': credit() }))
+    renderCredit()
+    const bar = await screen.findByRole('meter', { name: 'Print credit free' })
+    expect(bar).toHaveAttribute('aria-valuetext', '$2.70 free of $4.70')
+    // 270 of 470 cents free, 200 held.
+    expect((bar.firstElementChild as HTMLElement).style.width).toMatch(/^57\.4/)
+    expect(screen.getByTestId('credit-held').style.width).toMatch(/^42\.5/)
+    expect(screen.getByText('≈ 135 G PAST THE ALLOWANCE')).toBeInTheDocument()
+  })
+
+  it('draws an empty bar at zero and a red one below it', async () => {
+    vi.stubGlobal('fetch', stubFetch({ '/print/credit': credit({ balanceCents: -120, heldCents: 0, availableCents: -120 }) }))
+    renderCredit()
+    const bar = await screen.findByRole('meter', { name: 'Print credit free' })
+    expect(bar).toHaveAttribute('aria-valuetext', '-$1.20, below zero')
+    expect(bar).toHaveClass('bg-error')
+    expect((bar.firstElementChild as HTMLElement).style.width).toBe('0%')
+    expect(screen.queryByText(/PAST THE ALLOWANCE/)).not.toBeInTheDocument()
+  })
+
   it('takes nothing under the minimum', async () => {
     vi.stubGlobal('fetch', stubFetch({ '/print/credit': credit() }))
     renderCredit()

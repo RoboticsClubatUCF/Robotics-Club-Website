@@ -109,17 +109,25 @@ export function PrintCredit({ onChange }: { onChange: () => void }) {
 
   return (
     <FormPanel tone={negative ? 'accent' : 'plain'}>
-      <div className="mb-2.5 flex items-center gap-1">
-        <p className="text-faint font-mono text-[10px] font-medium tracking-[0.16em]">PRINT CREDIT</p>
-        <InfoTip label="How print credit works">
-          Personal prints past your allowance take {String(credit.centsPerGram)}¢ a gram from this
-          when they&rsquo;re done. You need enough free to cover a print before you send it.
-        </InfoTip>
+      <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <div className="flex items-center gap-1">
+          <p className="text-faint font-mono text-[10px] font-medium tracking-[0.16em]">PRINT CREDIT</p>
+          <InfoTip label="How print credit works">
+            Personal prints past your allowance take {String(credit.centsPerGram)}¢ a gram from this
+            when they&rsquo;re done. You need enough free to cover a print before you send it.
+          </InfoTip>
+        </div>
+        {credit.availableCents > 0 && (
+          <p className="text-dim font-mono text-[10px] font-medium tracking-[0.16em]">
+            ≈ {grams(credit.availableCents / credit.centsPerGram).toUpperCase()} PAST THE ALLOWANCE
+          </p>
+        )}
       </div>
 
       <p className={`text-2xl leading-none font-bold tracking-[-0.02em] tabular-nums ${negative ? 'text-error' : ''}`}>
         {formatMoney(credit.balanceCents)}
       </p>
+      <CreditBar credit={credit} />
       {credit.heldCents > 0 && (
         <p className="text-dim mt-1 text-[13px] leading-[1.5]">
           {formatMoney(credit.heldCents)} held for prints waiting, {formatMoney(Math.max(0, credit.availableCents))}{' '}
@@ -196,6 +204,42 @@ export function PrintCredit({ onChange }: { onChange: () => void }) {
         </PaymentDialog>
       )}
     </FormPanel>
+  )
+}
+
+/**
+ * The balance as a bar: free credit in gold, what queued prints hold in a fainter gold after it.
+ * Empty at zero; all red below zero, since nothing is free until it's topped up. Like the
+ * allowance bar, it's the numbers beside it again, for the glance.
+ */
+function CreditBar({ credit }: { credit: ApiPrintCredit }) {
+  const { balanceCents, heldCents } = credit
+  const free = Math.max(0, credit.availableCents)
+  const share = (cents: number) => (balanceCents > 0 ? Math.min(100, (cents / balanceCents) * 100) : 0)
+
+  return (
+    <div
+      role="meter"
+      aria-label="Print credit free"
+      aria-valuenow={free}
+      aria-valuemin={0}
+      aria-valuemax={Math.max(0, balanceCents)}
+      aria-valuetext={
+        balanceCents < 0
+          ? `${formatMoney(balanceCents)}, below zero`
+          : `${formatMoney(free)} free of ${formatMoney(balanceCents)}`
+      }
+      className={`mt-3 flex h-1.5 w-full overflow-hidden rounded-[2px] ${balanceCents < 0 ? 'bg-error' : 'bg-base-300'}`}
+    >
+      <div className="bg-primary h-full" style={{ width: `${String(share(free))}%` }} />
+      {heldCents > 0 && (
+        <div
+          data-testid="credit-held"
+          className="bg-primary/35 h-full"
+          style={{ width: `${String(share(Math.min(heldCents, balanceCents)))}%` }}
+        />
+      )}
+    </div>
   )
 }
 
