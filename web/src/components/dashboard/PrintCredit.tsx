@@ -10,9 +10,6 @@ import { FormPanel, fieldClass, labelClass, secondaryClass } from '../shared/for
 import { InfoTip } from '../shared/InfoTip'
 import { PaymentDialog } from '../shared/PaymentDialog'
 
-/** How many lines of history show before the rest are folded away. */
-const RECENT = 4
-
 /**
  * Print credit: money added ahead of time, which pays for the grams of personal prints past the
  * allowance when they're done. Adding it is its own payment here, never part of sending a print.
@@ -232,29 +229,25 @@ function CreditBar({ credit }: { credit: ApiPrintCredit }) {
   )
 }
 
+/** Closed by default: the balance and the bar are what the panel is for; the lines are for checking. */
 function History({ lines }: { lines: ApiCreditLine[] }) {
-  const recent = lines.slice(0, RECENT)
-  const older = lines.slice(RECENT)
   return (
-    <div className="border-rule mt-5 border-t pt-3">
-      <ul className="space-y-1.5">
-        {recent.map((line) => (
+    <details className="group border-rule mt-5 border-t">
+      <summary className="text-faint hover:text-primary flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 pt-3 font-mono text-[10px] font-medium tracking-[0.14em] marker:content-none focus-visible:outline-primary focus-visible:outline-2 focus-visible:outline-offset-2 wide:min-h-0">
+        HISTORY ({lines.length})
+        <span
+          aria-hidden
+          className="text-primary shrink-0 text-base leading-none transition-transform duration-200 group-open:rotate-45"
+        >
+          +
+        </span>
+      </summary>
+      <ul className="group-open:animate-reveal mt-2 space-y-1.5">
+        {lines.map((line) => (
           <Line key={line.id} line={line} />
         ))}
       </ul>
-      {older.length > 0 && (
-        <details className="mt-2">
-          <summary className="text-faint hover:text-primary cursor-pointer font-mono text-[10px] font-medium tracking-[0.14em]">
-            {older.length} MORE
-          </summary>
-          <ul className="mt-1.5 space-y-1.5">
-            {older.map((line) => (
-              <Line key={line.id} line={line} />
-            ))}
-          </ul>
-        </details>
-      )}
-    </div>
+    </details>
   )
 }
 

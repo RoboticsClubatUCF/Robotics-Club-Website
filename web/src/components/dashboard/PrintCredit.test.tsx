@@ -55,8 +55,18 @@ describe('PrintCredit', () => {
     renderCredit()
     expect(await screen.findByText('$4.70')).toBeInTheDocument()
     expect(screen.getByText(/\$2 held for prints waiting, \$2\.70 free/)).toBeInTheDocument()
-    expect(screen.getByText(/gear\.3mf, 15 g over/)).toBeInTheDocument()
-    expect(screen.getByText('+$5')).toBeInTheDocument()
+  })
+
+  it('keeps the history folded until it is opened', async () => {
+    vi.stubGlobal('fetch', stubFetch({ '/print/credit': credit() }))
+    renderCredit()
+    const summary = await screen.findByText('HISTORY (2)')
+    const details = summary.closest('details')!
+    expect(details).not.toHaveAttribute('open')
+    fireEvent.click(summary)
+    expect(details).toHaveAttribute('open')
+    expect(screen.getByText(/gear\.3mf, 15 g over/)).toBeVisible()
+    expect(screen.getByText('+$5')).toBeVisible()
   })
 
   it('draws free and held credit as one bar, with the grams the free part buys', async () => {
