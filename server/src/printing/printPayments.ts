@@ -32,6 +32,18 @@ export interface PrintQuote {
 
 export const paymentsEnabled = () => stripe !== null
 
+/** Stripe won't take a card payment under 50 cents. */
+const STRIPE_MIN_CENTS = 50
+
+/**
+ * What's left to pay. A plate edited after paying owes only the difference, and a difference
+ * Stripe can't charge is let go rather than blocking the send.
+ */
+export function topUp(feeCents: number, paidCents: number): number {
+  const due = Math.max(0, feeCents - paidCents)
+  return paidCents > 0 && due < STRIPE_MIN_CENTS ? 0 : due
+}
+
 export async function paidCentsOn(requestId: string): Promise<number> {
   const paid = await prisma.printPayment.findMany({
     where: { requestId, status: PrintPaymentStatus.PAID },
@@ -60,7 +72,7 @@ export async function quoteFor(
     overGrams,
     feeCents,
     paidCents,
-    dueCents: Math.max(0, feeCents - paidCents),
+    dueCents: topUp(feeCents, paidCents),
     paymentsEnabled: paymentsEnabled(),
   }
 }

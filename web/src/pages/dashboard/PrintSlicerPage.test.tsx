@@ -457,6 +457,24 @@ describe('a sliced plate', () => {
     expect(fetchStub.mock.calls.some((c) => urlOf(c[0]).endsWith('/submit'))).toBe(false)
   })
 
+  it('asks only for the difference on a plate edited after paying', async () => {
+    vi.stubGlobal(
+      'fetch',
+      stubFetch({
+        '/print/workspace': workspace(),
+        '/me/print-allowance': allowance,
+        '/print/drafts/d1/quote': quote({ feeCents: 600, paidCents: 500, dueCents: 100, paymentsEnabled: true }),
+        '/print/drafts/d1': draft({ slice: readySlice() }),
+      }),
+    )
+    renderAt('/dashboard/print/slicer/d1')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'REQUEST PRINT' }))
+    const dialog = screen.getByRole('dialog')
+    expect(await within(dialog).findByText(/\$1 more, paid before it's sent/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'PAY $1 AND SEND' })).toBeEnabled()
+  })
+
   it('holds the send while a resin bill is unpaid', async () => {
     vi.stubGlobal(
       'fetch',

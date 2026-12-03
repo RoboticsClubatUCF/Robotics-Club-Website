@@ -1368,6 +1368,63 @@ describe('fees past the allowance', () => {
     })
   })
 
+  /** Takes a sent plate back, reslices it at `grams` and reads it again. */
+  async function editTo(draft: Draft, grams: number) {
+    expect((await send('POST', `/api/print/${draft.id}/unsubmit`, {})).status).toBe(200)
+    const back = await read(draft.id)
+    await slice(back)
+    await finishSlice(draft.id, grams)
+    return read(draft.id)
+  }
+
+  it('lets a paid plate be edited and sent again without paying twice', async () => {
+    const draft = await overDraft()
+    await payFor(draft)
+    expect((await submit(draft)).status).toBe(200)
+
+    const again = await editTo(draft, env.PERSONAL_PRINT_GRAMS + 20)
+    const quote = await send('POST', `/api/print/drafts/${draft.id}/quote`, { revision: again.revision })
+    expect(await quote.json()).toMatchObject({ feeCents: 500, paidCents: 500, dueCents: 0 })
+    expect((await submit(again)).status).toBe(200)
+  })
+
+  it('charges only the difference when an edit makes it heavier', async () => {
+    const draft = await overDraft()
+    await payFor(draft)
+    expect((await submit(draft)).status).toBe(200)
+
+    // 300 g over is $6, and $5 is paid.
+    const heavier = await editTo(draft, env.PERSONAL_PRINT_GRAMS + 300)
+    expect((await submit(heavier)).status).toBe(402)
+    const checkout = await send('POST', `/api/print/drafts/${draft.id}/checkout`, { revision: heavier.revision })
+    expect(await checkout.json()).toMatchObject({ amountCents: 100 })
+  })
+
+  it('lets go of a difference too small for Stripe to charge', async () => {
+    const draft = await overDraft()
+    await payFor(draft)
+    expect((await submit(draft)).status).toBe(200)
+
+    // 260 g over is $5.20: 20 cents more than paid.
+    const heavier = await editTo(draft, env.PERSONAL_PRINT_GRAMS + 260)
+    expect((await submit(heavier)).status).toBe(200)
+  })
+
+  it('refunds the fee when an edit brings it back under the allowance', async () => {
+    const draft = await overDraft()
+    await payFor(draft)
+    expect((await submit(draft)).status).toBe(200)
+
+    const lighter = await editTo(draft, 100)
+    expect((await submit(lighter)).status).toBe(200)
+    await vi.waitFor(() => {
+      expect(fakeStripe.client.refunds.create).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: 500 }),
+        expect.anything(),
+      )
+    })
+  })
+
   it('refunds a paid draft that is discarded', async () => {
     const draft = await overDraft()
     await payFor(draft)

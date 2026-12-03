@@ -124,7 +124,8 @@ function feeLine(quote: ApiPrintQuote): string {
   }
   const over = `That's ${gramsText(quote.overGrams)} past your allowance, counting prints already sent`
   if (quote.dueCents <= 0) return `${over}. Already paid.`
+  const amount = `${formatMoney(quote.dueCents)}${quote.paidCents > 0 ? ' more' : ''}`
   return quote.paymentsEnabled
-    ? `${over}: ${formatMoney(quote.dueCents)}, paid before it's sent.`
-    : `${over}: ${formatMoney(quote.dueCents)}, paid to an officer.`
+    ? `${over}: ${amount}, paid before it's sent.`
+    : `${over}: ${amount}, paid to an officer.`
 }
