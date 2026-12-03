@@ -14,7 +14,6 @@ import {
   settingsColumns,
 } from '../../printing/printSettings.js'
 import { deleteRequests } from '../../printing/printLifecycle.js'
-import { requireCreditNotNegative } from '../../printing/printCredit.js'
 import { rateLimit } from '../../core/rateLimit.js'
 import { currentTerm } from '../../membership/semester.js'
 import { requireDuesForRoute } from '../../auth/authz.js'
@@ -187,9 +186,6 @@ print.post(
           message: 'You can only put a print against a project you are on.',
         })
       }
-    } else {
-      // Resin has no estimate to check against credit; it's charged when it's done.
-      await requireCreditNotNegative(user.id)
     }
 
     // Defaulted rather than required: one of a thing is what almost every

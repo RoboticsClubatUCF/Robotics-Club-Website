@@ -1388,6 +1388,19 @@ describe('print credit', () => {
     expect((await submit(next)).status).toBe(402)
   })
 
+  it('takes only what credit is left when a plate uses more than its estimate', async () => {
+    await topUp(500)
+    const draft = await overDraft(200)
+    expect((await submit(draft)).status).toBe(200)
+
+    // Sent at 200 g over ($4), finished at 300 g over ($6): $5 is all there is, so it's an
+    // officer's call, and the last dollar is the club's.
+    const used = env.PERSONAL_PRINT_GRAMS + 300
+    expect((await settle(draft.id, { status: 'DONE', gramsUsed: used })).status).toBe(409)
+    expect((await settle(draft.id, { status: 'DONE', gramsUsed: used, overAllowance: true })).status).toBe(200)
+    expect(await credit()).toMatchObject({ balanceCents: 0 })
+  })
+
   it('takes nothing for a plate that is declined', async () => {
     await topUp(500)
     const draft = await overDraft()

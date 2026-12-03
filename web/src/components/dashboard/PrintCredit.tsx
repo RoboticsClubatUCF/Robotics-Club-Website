@@ -105,10 +105,9 @@ export function PrintCredit({ onChange }: { onChange: () => void }) {
     Number.isFinite(cents) &&
     cents >= credit.minTopUpCents &&
     cents <= credit.maxTopUpCents
-  const negative = credit.balanceCents < 0
 
   return (
-    <FormPanel tone={negative ? 'accent' : 'plain'}>
+    <FormPanel tone="plain">
       <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <div className="flex items-center gap-1">
           <p className="text-faint font-mono text-[10px] font-medium tracking-[0.16em]">PRINT CREDIT</p>
@@ -124,7 +123,7 @@ export function PrintCredit({ onChange }: { onChange: () => void }) {
         )}
       </div>
 
-      <p className={`text-2xl leading-none font-bold tracking-[-0.02em] tabular-nums ${negative ? 'text-error' : ''}`}>
+      <p className="text-2xl leading-none font-bold tracking-[-0.02em] tabular-nums">
         {formatMoney(credit.balanceCents)}
       </p>
       <CreditBar credit={credit} />
@@ -132,11 +131,6 @@ export function PrintCredit({ onChange }: { onChange: () => void }) {
         <p className="text-dim mt-1 text-[13px] leading-[1.5]">
           {formatMoney(credit.heldCents)} held for prints waiting, {formatMoney(Math.max(0, credit.availableCents))}{' '}
           free.
-        </p>
-      )}
-      {negative && (
-        <p className="text-error mt-1 text-[13px] leading-[1.5]">
-          Add credit to send another personal print.
         </p>
       )}
 
@@ -208,9 +202,8 @@ export function PrintCredit({ onChange }: { onChange: () => void }) {
 }
 
 /**
- * The balance as a bar: free credit in gold, what queued prints hold in a fainter gold after it.
- * Empty at zero; all red below zero, since nothing is free until it's topped up. Like the
- * allowance bar, it's the numbers beside it again, for the glance.
+ * The balance as a bar: free credit in gold, what queued prints hold in a fainter gold after it,
+ * empty at zero. Like the allowance bar, it's the numbers beside it again, for the glance.
  */
 function CreditBar({ credit }: { credit: ApiPrintCredit }) {
   const { balanceCents, heldCents } = credit
@@ -224,12 +217,8 @@ function CreditBar({ credit }: { credit: ApiPrintCredit }) {
       aria-valuenow={free}
       aria-valuemin={0}
       aria-valuemax={Math.max(0, balanceCents)}
-      aria-valuetext={
-        balanceCents < 0
-          ? `${formatMoney(balanceCents)}, below zero`
-          : `${formatMoney(free)} free of ${formatMoney(balanceCents)}`
-      }
-      className={`mt-3 flex h-1.5 w-full overflow-hidden rounded-[2px] ${balanceCents < 0 ? 'bg-error' : 'bg-base-300'}`}
+      aria-valuetext={`${formatMoney(free)} free of ${formatMoney(Math.max(0, balanceCents))}`}
+      className="bg-base-300 mt-3 flex h-1.5 w-full overflow-hidden rounded-[2px]"
     >
       <div className="bg-primary h-full" style={{ width: `${String(share(free))}%` }} />
       {heldCents > 0 && (

@@ -1064,7 +1064,7 @@ export type ApiPrintQuote = ApiCreditStanding & {
   grams: number
   overGrams: number
   costCents: number
-  /** Credit covers it and isn't below zero. */
+  /** The credit not held by queued prints covers it. */
   covered: boolean
   /** False without Stripe keys: nothing is charged and nothing is refused. */
   paymentsEnabled: boolean

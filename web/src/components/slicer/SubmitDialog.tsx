@@ -125,9 +125,6 @@ function allowanceLine(allowance: ApiPrintAllowance | null, charge: number, over
 }
 
 function creditLine(quote: ApiPrintQuote): string {
-  if (quote.paymentsEnabled && quote.balanceCents < 0) {
-    return `Your print credit is ${formatMoney(quote.balanceCents)}. Add credit before you send another personal print.`
-  }
   if (quote.overGrams <= 0) {
     return `Leaves ${gramsText(quote.limitGrams - quote.committedGrams - quote.grams)} of your allowance.`
   }

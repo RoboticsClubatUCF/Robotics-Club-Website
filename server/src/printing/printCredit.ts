@@ -23,6 +23,9 @@ import {
  * declined or edited print never needs a refund. Sending a plate only checks that the credit not
  * already spoken for by prints in the queue covers its estimate.
  *
+ * Credit never goes below zero: a charge takes at most what's there (`chargeFor`). What it can't
+ * cover was printed on an officer's override, or ran past its estimate, and is the club's.
+ *
  * Top-ups follow the dues rules: the server picks nothing but checks the amount, writes the row
  * before the intent, and credits only from Stripe's account of it (`applyTopUp`, from the page's
  * sync and the webhook, safe to run twice).
@@ -75,7 +78,7 @@ export interface PrintQuote extends CreditStanding {
   grams: number
   overGrams: number
   costCents: number
-  /** Credit covers it, and the balance isn't below zero. */
+  /** What's free covers it. */
   covered: boolean
   /** False without Stripe keys: nothing is charged and nothing is refused. */
   paymentsEnabled: boolean
@@ -94,35 +97,22 @@ export async function quoteFor(userId: string, term: TermKey, grams: number): Pr
     grams,
     overGrams,
     costCents,
-    covered: credit.balanceCents >= 0 && costCents <= credit.availableCents,
+    covered: costCents <= credit.availableCents,
     paymentsEnabled: paymentsEnabled(),
     centsPerGram: CREDIT_CENTS_PER_GRAM,
   }
 }
 
 /** The refusal for a personal print credit can't cover. */
-export function shortOfCredit(quote: Pick<PrintQuote, 'costCents' | 'availableCents' | 'balanceCents' | 'overGrams'>) {
-  if (quote.balanceCents < 0) {
-    return `Your print credit is ${dollars(quote.balanceCents)}. Add credit on the printing page first.`
-  }
+export function shortOfCredit(quote: Pick<PrintQuote, 'costCents' | 'availableCents' | 'overGrams'>) {
   return `This is ${String(quote.overGrams)} g past your allowance, which takes ${dollars(quote.costCents)} of print credit. You have ${dollars(Math.max(0, quote.availableCents))} free. Add credit on the printing page first.`
-}
-
-/** A resin print has no estimate, so sending one only needs a balance that isn't below zero. */
-export async function requireCreditNotNegative(userId: string): Promise<void> {
-  if (!paymentsEnabled()) return
-  const balance = await balanceCents(userId)
-  if (balance < 0) {
-    throw new HTTPException(402, {
-      message: `Your print credit is ${dollars(balance)}. Add credit on the printing page first.`,
-    })
-  }
 }
 
 /**
  * Takes a finished personal print's grams past the allowance out of credit, in the transaction
- * that marks it DONE. `usedBefore` is the member's finished grams for the request's term without
- * this one. Without Stripe nothing is charged, since nothing could have been added.
+ * that marks it DONE, but never more than the balance. `usedBefore` is the member's finished grams
+ * for the request's term without this one. Without Stripe nothing is charged, since nothing could
+ * have been added. Returns what was taken.
  */
 export async function chargeFor(
   tx: Prisma.TransactionClient,
@@ -135,19 +125,23 @@ export async function chargeFor(
   const overGrams = overGramsFor(usedBefore, grams, limit)
   const cost = costCentsFor(overGrams)
   if (cost <= 0) return 0
+  // Two prints finished at once would both read the same balance.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`credit:${request.userId}`}))`
+  const taken = Math.min(cost, Math.max(0, await balanceCents(request.userId, tx)))
+  if (taken <= 0) return 0
   await tx.printCredit.create({
     data: {
       userId: request.userId,
       kind: PrintCreditKind.CHARGE,
       status: PrintCreditStatus.SETTLED,
-      amountCents: -cost,
+      amountCents: -taken,
       requestId: request.id,
       grams: overGrams,
       label: request.fileName,
       settledAt: new Date(),
     },
   })
-  return cost
+  return taken
 }
 
 function requireStripe(): Stripe {

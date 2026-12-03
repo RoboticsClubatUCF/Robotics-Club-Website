@@ -408,7 +408,7 @@ describe('an operator', () => {
     }
   })
 
-  it('leaves credit below zero after an override past it', async () => {
+  it('takes no more than the credit there is, even on an override', async () => {
     cards.on = true
     try {
       await prisma.printRequest.create({
@@ -421,11 +421,17 @@ describe('an operator', () => {
           ...term,
         },
       })
+      await prisma.printCredit.create({
+        data: { userId: ids.member, kind: 'TOP_UP', status: 'SETTLED', amountCents: 30, settledAt: new Date() },
+      })
       const id = await print('member')
+      // 50 g over is a dollar, and there's 30 cents.
       expect((await move(id, { status: 'DONE', gramsUsed: 50 }, 'operator')).status).toBe(409)
       expect((await move(id, { status: 'DONE', gramsUsed: 50, overAllowance: true }, 'officer')).status).toBe(200)
       const charge = await prisma.printCredit.findFirst({ where: { requestId: id } })
-      expect(charge).toMatchObject({ kind: 'CHARGE', amountCents: -100 })
+      expect(charge).toMatchObject({ kind: 'CHARGE', amountCents: -30 })
+      const { rows } = await queue('officer', '?all=1')
+      expect(rows.find((row) => row.id === id)).toMatchObject({ chargedCents: 30, creditCents: 0 })
     } finally {
       cards.on = false
     }

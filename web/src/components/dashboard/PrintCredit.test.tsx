@@ -70,12 +70,11 @@ describe('PrintCredit', () => {
     expect(screen.getByText('≈ 135 G PAST THE ALLOWANCE')).toBeInTheDocument()
   })
 
-  it('draws an empty bar at zero and a red one below it', async () => {
-    vi.stubGlobal('fetch', stubFetch({ '/print/credit': credit({ balanceCents: -120, heldCents: 0, availableCents: -120 }) }))
+  it('draws an empty bar at zero', async () => {
+    vi.stubGlobal('fetch', stubFetch({ '/print/credit': credit({ balanceCents: 0, heldCents: 0, availableCents: 0, lines: [] }) }))
     renderCredit()
     const bar = await screen.findByRole('meter', { name: 'Print credit free' })
-    expect(bar).toHaveAttribute('aria-valuetext', '-$1.20, below zero')
-    expect(bar).toHaveClass('bg-error')
+    expect(bar).toHaveAttribute('aria-valuetext', '$0 free of $0')
     expect((bar.firstElementChild as HTMLElement).style.width).toBe('0%')
     expect(screen.queryByText(/PAST THE ALLOWANCE/)).not.toBeInTheDocument()
   })
@@ -89,12 +88,6 @@ describe('PrintCredit', () => {
     expect(screen.getByText('$5 to $500.')).toBeInTheDocument()
     fireEvent.change(field, { target: { value: '5' } })
     expect(screen.getByRole('button', { name: 'ADD CREDIT' })).toBeEnabled()
-  })
-
-  it('says a balance below zero holds the next print', async () => {
-    vi.stubGlobal('fetch', stubFetch({ '/print/credit': credit({ balanceCents: -120, heldCents: 0, availableCents: -120 }) }))
-    renderCredit()
-    expect(await screen.findByText('Add credit to send another personal print.')).toBeInTheDocument()
   })
 
   it('draws nothing where the site takes no cards', async () => {

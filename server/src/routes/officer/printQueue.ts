@@ -448,8 +448,7 @@ printQueue.patch(
       }
       if (settling) await deleteHeldFiles(tx, [request.id])
       // The grams it used past the allowance come out of print credit now, at what it actually
-      // took. An override past what credit covers leaves the balance below zero, and a member
-      // below zero can't send again until they top up.
+      // took, as far as the credit goes. Past that, the override is the club's.
       if (status === PrintRequestStatus.DONE && personal && gramsUsed != null) {
         const allowance = await allowanceIn(request.userId, request)
         await chargeFor(
