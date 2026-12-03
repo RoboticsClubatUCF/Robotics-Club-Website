@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { Link } from 'react-router'
 import type { ApiMyProject, ApiPrintAllowance, ApiPrintQuote } from '../../lib/api/api'
 import { formatMoney } from '../../lib/dues/dues'
 import { grams as gramsText, roundGrams } from '../../lib/printing'
@@ -9,8 +10,8 @@ import { labelClass } from '../shared/formChrome'
 /**
  * Sending the sliced plate to the officers. The estimate is what a personal print will cost, so
  * it's set against what's left, plates already sent included, before anything is sent. Going over
- * is allowed: the member pays for the grams past their allowance first (`quote`, from the server),
- * or an officer collects where the site takes no cards.
+ * is allowed when print credit covers the grams past the allowance (`quote`, from the server);
+ * they come out of it when the print is done. Credit is added on the printing page, not here.
  */
 export function SubmitDialog({
   grams,
@@ -27,7 +28,7 @@ export function SubmitDialog({
   seconds: number | null
   projects: ApiMyProject[]
   allowance: ApiPrintAllowance | null
-  /** The server's price for sending it as a personal print. Null on the practice plate. */
+  /** What sending it as a personal print takes from credit. Null on the practice plate. */
   quote?: ApiPrintQuote | 'loading' | 'failed' | null
   /** The training's plate, which goes nowhere. */
   practice?: boolean
@@ -42,13 +43,13 @@ export function SubmitDialog({
   const personal = projectId === ''
   const over = personal && allowance ? roundGrams(charge - allowance.remainingGrams) : 0
   const priced = typeof quote === 'object' && quote !== null ? quote : null
-  const pays = personal && priced !== null && priced.paymentsEnabled && priced.owedCents === 0 && priced.dueCents > 0
-  const blocked = personal && (quote === 'loading' || (priced !== null && priced.owedCents > 0))
+  const short = personal && priced !== null && priced.paymentsEnabled && !priced.covered
+  const blocked = personal && (quote === 'loading' || short)
 
   return (
     <ConfirmDialog
       title="Send this plate to the officers?"
-      confirmLabel={busy ? 'SENDING…' : pays && priced ? `PAY ${formatMoney(priced.dueCents)} AND SEND` : 'SEND IT'}
+      confirmLabel={busy ? 'SENDING…' : 'SEND IT'}
       dismissLabel="KEEP EDITING"
       tone="primary"
       busy={busy || blocked}
@@ -86,9 +87,17 @@ export function SubmitDialog({
           </option>
         ))}
       </select>
-      <p className={`mb-4 text-[12px] leading-[1.5] ${personal && (priced ? priced.overGrams > 0 || priced.owedCents > 0 : over > 0) ? 'text-error' : 'text-faint'}`}>
-        {!personal ? `Not counted against your allowance.` : priced ? feeLine(priced) : quote === 'loading' ? 'Checking your allowance…' : allowanceLine(allowance, charge, over)}
+      <p className={`text-[12px] leading-[1.5] ${short || (personal && !priced && over > 0) ? 'text-error' : 'text-faint'} ${short ? 'mb-1.5' : 'mb-4'}`}>
+        {!personal ? `Not counted against your allowance.` : priced ? creditLine(priced) : quote === 'loading' ? 'Checking your allowance…' : allowanceLine(allowance, charge, over)}
       </p>
+      {short && (
+        <Link
+          to="/dashboard/print"
+          className="text-primary mb-4 inline-block font-mono text-[11px] font-medium tracking-[0.14em] hover:underline"
+        >
+          ADD CREDIT →
+        </Link>
+      )}
 
       <label htmlFor={`${id}-notes`} className={labelClass}>
         SPECIAL REQUESTS
@@ -108,24 +117,22 @@ export function SubmitDialog({
   )
 }
 
-/** The allowance line when the server's price isn't to hand (practice, or the quote failed). */
+/** The allowance line when the server's quote isn't to hand (practice, or the quote failed). */
 function allowanceLine(allowance: ApiPrintAllowance | null, charge: number, over: number): string {
   if (!allowance) return `Comes out of your allowance for the semester.`
-  if (over > 0) return `That's ${gramsText(over)} past what you have left, and you pay for the ${gramsText(over)} over.`
+  if (over > 0) return `That's ${gramsText(over)} past what you have left, paid from your print credit.`
   return `Leaves ${gramsText(allowance.remainingGrams - charge)} of your allowance.`
 }
 
-function feeLine(quote: ApiPrintQuote): string {
-  if (quote.owedCents > 0) {
-    return `Pay the ${formatMoney(quote.owedCents)} you owe for your last print on the printing page first.`
+function creditLine(quote: ApiPrintQuote): string {
+  if (quote.paymentsEnabled && quote.balanceCents < 0) {
+    return `Your print credit is ${formatMoney(quote.balanceCents)}. Add credit before you send another personal print.`
   }
   if (quote.overGrams <= 0) {
     return `Leaves ${gramsText(quote.limitGrams - quote.committedGrams - quote.grams)} of your allowance.`
   }
   const over = `That's ${gramsText(quote.overGrams)} past your allowance, counting prints already sent`
-  if (quote.dueCents <= 0) return `${over}. Already paid.`
-  const amount = `${formatMoney(quote.dueCents)}${quote.paidCents > 0 ? ' more' : ''}`
-  return quote.paymentsEnabled
-    ? `${over}: ${amount}, paid before it's sent.`
-    : `${over}: ${amount}, paid to an officer.`
+  if (!quote.paymentsEnabled) return `${over}. An officer decides whether to print it.`
+  if (quote.covered) return `${over}: about ${formatMoney(quote.costCents)} from your print credit when it's done.`
+  return `${over}: ${formatMoney(quote.costCents)} of print credit, and you have ${formatMoney(Math.max(0, quote.availableCents))} free.`
 }

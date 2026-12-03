@@ -693,11 +693,11 @@ describe('going over the allowance', () => {
   })
 })
 
-describe('a fee billed after a print', () => {
-  it('holds the next personal print until it is paid', async () => {
+describe('print credit below zero', () => {
+  it('holds the next personal print until it is topped up', async () => {
     const done = await submit()
-    await prisma.printPayment.create({
-      data: { userId: memberId, requestId: done, grams: 40, amountCents: 500, owedAfterPrint: true },
+    await prisma.printCredit.create({
+      data: { userId: memberId, kind: 'CHARGE', status: 'SETTLED', amountCents: -500, requestId: done, settledAt: new Date() },
     })
 
     cards.on = true

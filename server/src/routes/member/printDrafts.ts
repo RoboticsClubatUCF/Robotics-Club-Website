@@ -49,16 +49,7 @@ import {
   unlocked,
 } from '../../printing/trainingChapters.js'
 import { roundGrams } from '../../printing/printAllowance.js'
-import {
-  OUTSTANDING_FEE,
-  checkoutDraft,
-  dollars,
-  outstandingFee,
-  quoteFor,
-  refundExcess,
-  releaseOrphanPayments,
-  releaseRequestPayments,
-} from '../../printing/printPayments.js'
+import { quoteFor, shortOfCredit } from '../../printing/printCredit.js'
 import { printSelect, withGrams } from './print.js'
 
 /**
@@ -72,8 +63,7 @@ import { printSelect, withGrams } from './print.js'
  *   PATCH  /api/print/drafts/:id            -> settings and the whole object list
  *   POST   /api/print/drafts/:id/slice      -> queue it for the slicer worker
  *   GET    /api/print/drafts/:id/preview    -> the sliced plate's layer preview
- *   POST   /api/print/drafts/:id/quote      -> what a personal send would cost past the allowance
- *   POST   /api/print/drafts/:id/checkout   -> a Stripe payment intent for that fee
+ *   POST   /api/print/drafts/:id/quote      -> what a personal send takes from print credit
  *   POST   /api/print/drafts/:id/submit     -> send it to the officers' queue
  *   DELETE /api/print/drafts/:id            -> discard it
  *   POST   /api/print/:id/unsubmit          -> take a waiting plate back to edit
@@ -105,7 +95,6 @@ export const printDrafts = new Hono<AuthEnv>()
 const edits = rateLimit('printDraft', 600)
 const uploads = rateLimit('printUpload', 30)
 const submissions = rateLimit('print', 5)
-const payments = rateLimit('printPay', 10)
 
 const uploadLimit = bodyLimit({
   maxSize: env.MAX_PRINT_FILE_MB * 1024 * 1024 + 64 * 1024,
@@ -488,7 +477,7 @@ async function currentSlice(tx: Tx, draftId: string) {
   return slice
 }
 
-/** What sending this draft as a personal print costs, against this term. */
+/** What sending this draft as a personal print takes from credit, against this term. */
 async function draftQuote(tx: Tx, draftId: string, userId: string) {
   const slice = await currentSlice(tx, draftId)
   const term = await currentTerm()
@@ -496,7 +485,6 @@ async function draftQuote(tx: Tx, draftId: string, userId: string) {
     userId,
     { termYear: term.year, termSeason: term.season },
     roundGrams(slice.estimatedGrams ?? 0),
-    draftId,
   )
 }
 
@@ -1200,33 +1188,7 @@ printDrafts.post(
       if (draft.revision !== body.revision) throw stale(draft.revision)
       return draftQuote(tx, draft.id, user.id)
     })
-    const owed = await outstandingFee(user.id)
-    return c.json({ ...quote, owedCents: owed?.amountCents ?? 0 })
-  },
-)
-
-printDrafts.post(
-  '/drafts/:id/checkout',
-  originGuard,
-  requireAuth,
-  requireDuesForRoute,
-  requireSlicerTraining,
-  payments,
-  validate('json', revision),
-  async (c) => {
-    const user = c.get('user')
-    const body = c.req.valid('json')
-    const { draft, quote } = await prisma.$transaction(async (tx) => {
-      await lockMember(tx, user.id)
-      const mine = await myDraft(tx, c.req.param('id'), user.id)
-      if (mine.revision !== body.revision) throw stale(mine.revision)
-      const fileName = await tx.printRequest.findUniqueOrThrow({
-        where: { id: mine.id },
-        select: { fileName: true },
-      })
-      return { draft: { id: mine.id, ...fileName }, quote: await draftQuote(tx, mine.id, user.id) }
-    })
-    return c.json(await checkoutDraft(user, draft, quote))
+    return c.json(quote)
   },
 )
 
@@ -1259,12 +1221,6 @@ printDrafts.post(
     const term = await currentTerm()
     const personal = projectId === null
 
-    if (personal) {
-      const owed = await outstandingFee(user.id)
-      if (owed) throw new HTTPException(402, { message: OUTSTANDING_FEE(owed.amountCents) })
-    }
-
-    let quote: Awaited<ReturnType<typeof quoteFor>> | null = null
     const sent = await prisma.$transaction(async (tx) => {
       await lockMember(tx, user.id)
       const draft = await myDraft(tx, c.req.param('id'), user.id)
@@ -1274,12 +1230,11 @@ printDrafts.post(
 
       const slice = await currentSlice(tx, draft.id)
       if (personal) {
-        quote = await draftQuote(tx, draft.id, user.id)
-        // Without Stripe keys it goes as it always did, and an officer collects.
-        if (quote.dueCents > 0 && quote.paymentsEnabled) {
-          throw new HTTPException(402, {
-            message: `This plate is ${String(quote.overGrams)} g past your allowance. Pay ${dollars(quote.dueCents)} to send it.`,
-          })
+        // Nothing is taken yet: the print is charged when it's done. Credit only has to cover
+        // its estimate beside what the queue already holds. Without Stripe nothing is refused.
+        const quote = await draftQuote(tx, draft.id, user.id)
+        if (quote.paymentsEnabled && !quote.covered) {
+          throw new HTTPException(402, { message: shortOfCredit(quote) })
         }
       }
       // Undo ends here, so models nothing uses go now rather than sit in the queue.
@@ -1319,19 +1274,6 @@ printDrafts.post(
       `🖨️ New 3D print from ${user.fullName}: ${sent.fileName}${copies} (${how}${grams}), ${forWhom}. Queue: ${env.SITE_URL}/dashboard/officer/print`,
     ).catch((error: unknown) => {
       console.error('print channel notify failed', error)
-    })
-
-    // A fee paid for a print that now costs less, or nothing as a project print, goes back.
-    const settled = quote as Awaited<ReturnType<typeof quoteFor>> | null
-    const refund = personal ? (settled ? settled.paidCents - settled.feeCents : 0) : null
-    const giveBack =
-      refund === null
-        ? releaseRequestPayments(sent.id)
-        : refund > 0
-          ? refundExcess(sent.id, refund)
-          : Promise.resolve()
-    void giveBack.catch((error: unknown) => {
-      console.error('print payment refund failed', error)
     })
 
     return c.json(withGrams(sent))
@@ -1397,10 +1339,6 @@ printDrafts.delete(
     await prisma.$transaction(async (tx) => {
       const draft = await myDraft(tx, c.req.param('id'), user.id)
       await deleteRequests(tx, [draft.id])
-    })
-    // A fee paid on it is refunded now; the sweep retries if Stripe doesn't answer.
-    void releaseOrphanPayments().catch((error: unknown) => {
-      console.error('print payment release failed', error)
     })
     return c.json({ deleted: true })
   },

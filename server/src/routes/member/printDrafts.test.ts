@@ -97,7 +97,7 @@ const limits = {
 const clearWindows = () =>
   prisma.rateLimit.deleteMany({
     where: {
-      OR: ['print:', 'printDraft:', 'printUpload:', 'officer:', 'slice:'].map((key) => ({
+      OR: ['print:', 'printDraft:', 'printUpload:', 'printCredit', 'officer:', 'slice:'].map((key) => ({
         key: { startsWith: key },
       })),
     },
@@ -1302,136 +1302,106 @@ describe('the officer’s side', () => {
   })
 })
 
-describe('fees past the allowance', () => {
+describe('print credit', () => {
   beforeEach(() => {
     fakeStripe.on = true
-    fakeStripe.client.refunds.create.mockClear()
   })
   afterAll(() => {
     fakeStripe.on = false
   })
 
-  /** A plate sent 10 g past a fresh allowance: $5. */
-  async function overDraft() {
+  /** A plate 10 g past a fresh allowance: 20 cents of credit. */
+  async function overDraft(over = 10) {
     const draft = await newDraft()
     await slice(draft)
-    await finishSlice(draft.id, env.PERSONAL_PRINT_GRAMS + 10)
+    await finishSlice(draft.id, env.PERSONAL_PRINT_GRAMS + over)
     return read(draft.id)
   }
 
-  async function payFor(draft: Draft) {
-    const checkout = await send('POST', `/api/print/drafts/${draft.id}/checkout`, { revision: draft.revision })
+  /** Adds credit the way the page does: checkout, the card goes through, sync. */
+  async function topUp(amountCents: number) {
+    const checkout = await send('POST', '/api/print/credit/checkout', { amountCents })
     expect(checkout.status).toBe(200)
-    const { paymentIntentId, amountCents } = (await checkout.json()) as { paymentIntentId: string; amountCents: number }
-    expect(amountCents).toBe(500)
+    const { paymentIntentId } = (await checkout.json()) as { paymentIntentId: string }
     fakeStripe.intents.get(paymentIntentId)!.status = 'succeeded'
-    const synced = await send('POST', '/api/print/payments/sync', { paymentIntentId })
-    expect(((await synced.json()) as { status: string }).status).toBe('PAID')
+    const synced = await send('POST', '/api/print/credit/sync', { paymentIntentId })
+    expect(((await synced.json()) as { status: string }).status).toBe('SETTLED')
   }
 
-  it('quotes the grams over and refuses to send until they are paid', async () => {
+  const credit = async () =>
+    (await (
+      await app.request('/api/print/credit', { headers: { cookie: memberCookie } })
+    ).json()) as { balanceCents: number; heldCents: number; availableCents: number; lines: { amountCents: number }[] }
+
+  it('refuses a top-up under $5', async () => {
+    expect((await send('POST', '/api/print/credit/checkout', { amountCents: 499 })).status).toBe(400)
+  })
+
+  it('adds credit only once Stripe says the card went through', async () => {
+    const checkout = await send('POST', '/api/print/credit/checkout', { amountCents: 500 })
+    const { paymentIntentId } = (await checkout.json()) as { paymentIntentId: string }
+    await send('POST', '/api/print/credit/sync', { paymentIntentId })
+    expect((await credit()).balanceCents).toBe(0)
+
+    fakeStripe.intents.get(paymentIntentId)!.status = 'succeeded'
+    await send('POST', '/api/print/credit/sync', { paymentIntentId })
+    await send('POST', '/api/print/credit/sync', { paymentIntentId })
+    expect((await credit()).balanceCents).toBe(500)
+  })
+
+  it('quotes the grams over and refuses to send without the credit for them', async () => {
     const draft = await overDraft()
     const quote = await send('POST', `/api/print/drafts/${draft.id}/quote`, { revision: draft.revision })
-    expect(await quote.json()).toMatchObject({ overGrams: 10, feeCents: 500, dueCents: 500, paymentsEnabled: true })
+    expect(await quote.json()).toMatchObject({ overGrams: 10, costCents: 20, covered: false, paymentsEnabled: true })
     expect((await submit(draft)).status).toBe(402)
-  })
 
-  it('counts plates already sent before charging the next', async () => {
-    const first = await newDraft()
-    await slice(first)
-    await finishSlice(first.id, env.PERSONAL_PRINT_GRAMS - 100)
-    expect((await submit(await read(first.id))).status).toBe(200)
-
-    const second = await slicedDraft()
-    const quote = await send('POST', `/api/print/drafts/${second.id}/quote`, { revision: second.revision })
-    expect(await quote.json()).toMatchObject({ committedGrams: env.PERSONAL_PRINT_GRAMS - 100, dueCents: 0 })
-  })
-
-  it('sends a paid plate, which needs no officer override', async () => {
-    const draft = await overDraft()
-    await payFor(draft)
+    await topUp(500)
     expect((await submit(draft)).status).toBe(200)
-    expect((await settle(draft.id, { status: 'DONE' })).status).toBe(200)
   })
 
-  it('refunds a paid plate the officer declines', async () => {
+  it('sends past the allowance without an override, and charges what it used when done', async () => {
+    await topUp(500)
+    const draft = await overDraft(100)
+    expect((await submit(draft)).status).toBe(200)
+    expect((await credit()).heldCents).toBe(200)
+
+    // The officer's figure, not the estimate: 50 g over is a dollar.
+    expect((await settle(draft.id, { status: 'DONE', gramsUsed: env.PERSONAL_PRINT_GRAMS + 50 })).status).toBe(200)
+    expect(await credit()).toMatchObject({ balanceCents: 400, heldCents: 0 })
+    expect(await prisma.printCredit.findFirst({ where: { requestId: draft.id } })).toMatchObject({
+      kind: 'CHARGE',
+      amountCents: -100,
+    })
+  })
+
+  it('counts what sent plates hold against the next', async () => {
+    await topUp(500)
+    expect((await submit(await overDraft(200))).status).toBe(200)
+
+    // 200 g over is held at $4, so another 100 g past it ($2) is more than the $1 left.
+    const second = await newDraft()
+    await slice(second)
+    await finishSlice(second.id, 100)
+    const next = await read(second.id)
+    const quote = await send('POST', `/api/print/drafts/${next.id}/quote`, { revision: next.revision })
+    expect(await quote.json()).toMatchObject({ overGrams: 100, costCents: 200, availableCents: 100, covered: false })
+    expect((await submit(next)).status).toBe(402)
+  })
+
+  it('takes nothing for a plate that is declined', async () => {
+    await topUp(500)
     const draft = await overDraft()
-    await payFor(draft)
     expect((await submit(draft)).status).toBe(200)
     expect((await settle(draft.id, { status: 'REJECTED' })).status).toBe(200)
-    await vi.waitFor(async () => {
-      expect(fakeStripe.client.refunds.create).toHaveBeenCalledTimes(1)
-      expect(await prisma.printPayment.findFirst({ where: { requestId: draft.id } })).toMatchObject({
-        status: 'REFUNDED',
-        refundedCents: 500,
-      })
-    })
+    expect(await credit()).toMatchObject({ balanceCents: 500, heldCents: 0 })
   })
 
-  /** Takes a sent plate back, reslices it at `grams` and reads it again. */
-  async function editTo(draft: Draft, grams: number) {
-    expect((await send('POST', `/api/print/${draft.id}/unsubmit`, {})).status).toBe(200)
-    const back = await read(draft.id)
-    await slice(back)
-    await finishSlice(draft.id, grams)
-    return read(draft.id)
-  }
-
-  it('lets a paid plate be edited and sent again without paying twice', async () => {
+  it('refuses nothing where the site takes no cards', async () => {
+    fakeStripe.on = false
     const draft = await overDraft()
-    await payFor(draft)
+    const quote = await send('POST', `/api/print/drafts/${draft.id}/quote`, { revision: draft.revision })
+    expect(await quote.json()).toMatchObject({ paymentsEnabled: false })
     expect((await submit(draft)).status).toBe(200)
-
-    const again = await editTo(draft, env.PERSONAL_PRINT_GRAMS + 20)
-    const quote = await send('POST', `/api/print/drafts/${draft.id}/quote`, { revision: again.revision })
-    expect(await quote.json()).toMatchObject({ feeCents: 500, paidCents: 500, dueCents: 0 })
-    expect((await submit(again)).status).toBe(200)
-  })
-
-  it('charges only the difference when an edit makes it heavier', async () => {
-    const draft = await overDraft()
-    await payFor(draft)
-    expect((await submit(draft)).status).toBe(200)
-
-    // 300 g over is $6, and $5 is paid.
-    const heavier = await editTo(draft, env.PERSONAL_PRINT_GRAMS + 300)
-    expect((await submit(heavier)).status).toBe(402)
-    const checkout = await send('POST', `/api/print/drafts/${draft.id}/checkout`, { revision: heavier.revision })
-    expect(await checkout.json()).toMatchObject({ amountCents: 100 })
-  })
-
-  it('lets go of a difference too small for Stripe to charge', async () => {
-    const draft = await overDraft()
-    await payFor(draft)
-    expect((await submit(draft)).status).toBe(200)
-
-    // 260 g over is $5.20: 20 cents more than paid.
-    const heavier = await editTo(draft, env.PERSONAL_PRINT_GRAMS + 260)
-    expect((await submit(heavier)).status).toBe(200)
-  })
-
-  it('refunds the fee when an edit brings it back under the allowance', async () => {
-    const draft = await overDraft()
-    await payFor(draft)
-    expect((await submit(draft)).status).toBe(200)
-
-    const lighter = await editTo(draft, 100)
-    expect((await submit(lighter)).status).toBe(200)
-    await vi.waitFor(() => {
-      expect(fakeStripe.client.refunds.create).toHaveBeenCalledWith(
-        expect.objectContaining({ amount: 500 }),
-        expect.anything(),
-      )
-    })
-  })
-
-  it('refunds a paid draft that is discarded', async () => {
-    const draft = await overDraft()
-    await payFor(draft)
-    expect((await send('DELETE', `/api/print/drafts/${draft.id}`, {})).status).toBe(200)
-    await vi.waitFor(() => {
-      expect(fakeStripe.client.refunds.create).toHaveBeenCalledTimes(1)
-    })
   })
 })
 

@@ -14,11 +14,7 @@ import {
   settingsColumns,
 } from '../../printing/printSettings.js'
 import { deleteRequests } from '../../printing/printLifecycle.js'
-import {
-  OUTSTANDING_FEE,
-  outstandingFee,
-  releaseOrphanPayments,
-} from '../../printing/printPayments.js'
+import { requireCreditNotNegative } from '../../printing/printCredit.js'
 import { rateLimit } from '../../core/rateLimit.js'
 import { currentTerm } from '../../membership/semester.js'
 import { requireDuesForRoute } from '../../auth/authz.js'
@@ -192,9 +188,8 @@ print.post(
         })
       }
     } else {
-      // A resin print is billed after it's printed, so the last bill has to be paid first.
-      const owed = await outstandingFee(user.id)
-      if (owed) throw new HTTPException(402, { message: OUTSTANDING_FEE(owed.amountCents) })
+      // Resin has no estimate to check against credit; it's charged when it's done.
+      await requireCreditNotNegative(user.id)
     }
 
     // Defaulted rather than required: one of a thing is what almost every
@@ -302,10 +297,6 @@ print.delete(
     // Withdrawing takes the bytes too: nothing else references them, and the
     // whole storage rule is that unneeded models do not sit in the database.
     await prisma.$transaction((tx) => deleteRequests(tx, [request.id]))
-    // A sent plate's fee, if it had one, goes back.
-    void releaseOrphanPayments().catch((error: unknown) => {
-      console.error('print payment release failed', error)
-    })
 
     return c.json({ deleted: true })
   },

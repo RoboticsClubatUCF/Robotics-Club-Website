@@ -19,7 +19,7 @@ import { rateLimit } from '../../core/rateLimit.js'
 import { validate } from '../../core/validate.js'
 import { pushRoles } from '../../discord/discordRoles.js'
 import { notifyPrintOwner } from '../../discord/printNotify.js'
-import { PrintPaymentStatus, PrintRequestStatus, UserRole } from '../../generated/prisma/enums.js'
+import { PrintCreditStatus, PrintRequestStatus, UserRole } from '../../generated/prisma/enums.js'
 import { membershipStanding } from '../../membership/semester.js'
 import {
   allowanceIn,
@@ -28,12 +28,8 @@ import {
   roundGrams,
 } from '../../printing/printAllowance.js'
 import { deleteHeldFiles } from '../../printing/printLifecycle.js'
-import {
-  paidCentsOn,
-  paymentsEnabled,
-  quoteFor,
-  releaseRequestPayments,
-} from '../../printing/printPayments.js'
+import { balanceCents, chargeFor, paymentsEnabled } from '../../printing/printCredit.js'
+import { costCentsFor, overGramsFor } from '../../printing/printFees.js'
 import { printedColumns, printedSettings } from '../../printing/printSettings.js'
 import { hasPreview, printThumbnail } from '../../printing/printThumbnail.js'
 import { printSelect, withGrams } from '../member/print.js'
@@ -140,20 +136,22 @@ const queueSelect = {
   revision: true,
   models: { select: { id: true, fileName: true, fileId: true, meshFileId: true } },
   objects: { select: { modelId: true } },
-  payments: {
-    where: { status: { in: [PrintPaymentStatus.PAID, PrintPaymentStatus.DUE] as PrintPaymentStatus[] } },
-    select: { status: true, amountCents: true, refundedCents: true },
-  },
+  creditCharge: { select: { amountCents: true } },
 } as const
 
-/** What a print's fees come to, for the queue card. Null when it has none. */
-function feeOf(payments: { status: PrintPaymentStatus; amountCents: number; refundedCents: number }[]) {
-  if (payments.length === 0) return null
-  const sum = (status: PrintPaymentStatus) =>
-    payments
-      .filter((row) => row.status === status)
-      .reduce((total, row) => total + row.amountCents - row.refundedCents, 0)
-  return { paidCents: sum(PrintPaymentStatus.PAID), dueCents: sum(PrintPaymentStatus.DUE) }
+/** Each member's print credit, for the personal rows. Empty without Stripe. */
+async function balancesFor(userIds: string[]): Promise<Map<string, number>> {
+  if (!paymentsEnabled() || userIds.length === 0) return new Map()
+  const sums = await prisma.printCredit.groupBy({
+    by: ['userId'],
+    where: { userId: { in: userIds }, status: PrintCreditStatus.SETTLED },
+    _sum: { amountCents: true, refundedCents: true },
+  })
+  const balances = new Map(userIds.map((id) => [id, 0]))
+  for (const row of sums) {
+    balances.set(row.userId, (row._sum.amountCents ?? 0) - (row._sum.refundedCents ?? 0))
+  }
+  return balances
 }
 
 /** Drafts are their owners' business until they're sent. */
@@ -223,13 +221,16 @@ printQueue.get(
      */
     const personal = requests.filter((request) => request.project === null)
     const allowances = await allowancesFor(personal)
+    const balances = await balancesFor([...new Set(personal.map((request) => request.userId))])
 
     return c.json(
       requests.map(
-        ({ userId, termYear, termSeason, slice, user: owner, revision, models, objects, payments, ...request }) => ({
+        ({ userId, termYear, termSeason, slice, user: owner, revision, models, objects, creditCharge, ...request }) => ({
           ...withGrams(request),
-          // The fee past the allowance: paid before sending (a plate), or billed after (resin).
-          fee: feeOf(payments),
+          // What finishing it took from print credit, and what the owner has, so grams past the
+          // allowance read as paid for rather than as an override. Null without Stripe.
+          chargedCents: creditCharge ? -creditCharge.amountCents : null,
+          creditCents: request.project === null ? (balances.get(userId) ?? null) : null,
           // Members' addresses are for the board; the rest of the row is what the job needs.
           user: access.officer ? owner : { ...owner, email: null },
           // The plate's revision, so the picture's address changes with the plate. Null for a lead,
@@ -307,6 +308,7 @@ printQueue.patch(
         termSeason: true,
         slicedWith: true,
         estimatedGrams: true,
+        fileName: true,
         user: { select: { id: true, fullName: true, discordId: true, discordUsername: true } },
       },
     })
@@ -367,19 +369,28 @@ printQueue.patch(
     }
 
     const personal = request.projectId === null
-    // A plate whose owner paid for its grams past the allowance needs nobody's override.
-    const prepaid = personal && (await paidCentsOn(request.id)) > 0
+
+    /**
+     * Grams past the allowance that the owner's print credit pays for need nobody's override:
+     * credit is how a member buys them. Without Stripe there's no credit and nothing is covered.
+     */
+    const creditCovers = async (grams: number, usedGrams: number, limitGrams: number) =>
+      paymentsEnabled() &&
+      (await balanceCents(request.userId)) >= costCentsFor(overGramsFor(usedGrams, grams, limitGrams))
 
     // Going over is an officer's call, so an operator can't start a personal print that already
     // is: nothing left, or a plate whose estimate is more than what's left.
-    if (status === PrintRequestStatus.PRINTING && personal && !prepaid && !can.override) {
+    if (status === PrintRequestStatus.PRINTING && personal && !can.override) {
       const allowance = await allowanceIn(request.userId, request)
       const estimate =
         request.estimatedGrams === null ? null : roundGrams(request.estimatedGrams)
+      const paid =
+        estimate !== null && (await creditCovers(estimate, allowance.usedGrams, allowance.limitGrams))
 
       if (
-        allowance.remainingGrams <= 0 ||
-        (estimate !== null && estimate > allowance.remainingGrams)
+        !paid &&
+        (allowance.remainingGrams <= 0 ||
+          (estimate !== null && estimate > allowance.remainingGrams))
       ) {
         throw new HTTPException(409, {
           message: `That is past what they have left — ${allowance.remainingGrams} g of their ${allowance.limitGrams} g. Ask an officer to print it anyway.`,
@@ -404,14 +415,16 @@ printQueue.patch(
       status === PrintRequestStatus.DONE &&
       personal &&
       gramsUsed != null &&
-      !overAllowance &&
-      !prepaid
+      !overAllowance
     ) {
       // Against the request's own term, not today's: the grams land in the bucket the
       // request was stamped with, whenever it's settled.
       const allowance = await allowanceIn(request.userId, request)
 
-      if (gramsUsed > allowance.remainingGrams) {
+      if (
+        gramsUsed > allowance.remainingGrams &&
+        !(await creditCovers(gramsUsed, allowance.usedGrams, allowance.limitGrams))
+      ) {
         const over = roundGrams(gramsUsed - allowance.remainingGrams)
 
         throw new HTTPException(409, {
@@ -421,20 +434,6 @@ printQueue.patch(
         })
       }
     }
-
-    /**
-     * A print with no estimate (resin, or filament from before the slicer) wasn't paid for when it
-     * was sent, so its grams past the allowance are billed now, to be paid on the printing page.
-     * Plates already held their estimate and paid at SUBMIT.
-     */
-    const billAfter =
-      status === PrintRequestStatus.DONE &&
-      personal &&
-      gramsUsed != null &&
-      request.slicedWith === null &&
-      paymentsEnabled()
-        ? await quoteFor(request.userId, request, gramsUsed, null)
-        : null
 
     // One transaction: the status flip and the byte deletion are one fact. The FKs are
     // SetNull, so deleting the files clears them while the request row stays as the record.
@@ -448,16 +447,18 @@ printQueue.patch(
         throw new HTTPException(409, { message: 'This request changed. Reload the queue.' })
       }
       if (settling) await deleteHeldFiles(tx, [request.id])
-      if (billAfter && billAfter.feeCents > 0) {
-        await tx.printPayment.create({
-          data: {
-            userId: request.userId,
-            requestId: request.id,
-            grams: billAfter.overGrams,
-            amountCents: billAfter.feeCents,
-            owedAfterPrint: true,
-          },
-        })
+      // The grams it used past the allowance come out of print credit now, at what it actually
+      // took. An override past what credit covers leaves the balance below zero, and a member
+      // below zero can't send again until they top up.
+      if (status === PrintRequestStatus.DONE && personal && gramsUsed != null) {
+        const allowance = await allowanceIn(request.userId, request)
+        await chargeFor(
+          tx,
+          { id: request.id, userId: request.userId, fileName: request.fileName },
+          allowance.usedGrams,
+          allowance.limitGrams,
+          gramsUsed,
+        )
       }
       return tx.printRequest.update({
         where: { id: request.id },
@@ -480,13 +481,6 @@ printQueue.patch(
         select: printSelect,
       })
     })
-
-    // Declined or stopped: whatever the owner paid for it goes back.
-    if (status === PrintRequestStatus.REJECTED) {
-      void releaseRequestPayments(request.id).catch((error: unknown) => {
-        console.error('print payment refund failed', error)
-      })
-    }
 
     if (updated.status !== request.status) {
       void notifyPrintOwner(request.user, updated).catch((error: unknown) => {

@@ -72,7 +72,8 @@ const item = (over: Partial<ApiPrintQueueItem> = {}): ApiPrintQueueItem => ({
   user: { fullName: 'Rowan Chen', email: null, discordUsername: null },
   decidedBy: null,
   allowance: allowance(),
-  fee: null,
+  chargedCents: null,
+  creditCents: null,
   sliceFile: null,
   previewVersion: null,
   can: { work: true, decline: true, override: true },
@@ -865,18 +866,38 @@ describe('going past somebody’s allowance', () => {
     expect(await screen.findByText(/20 g past what rowan chen/i)).toBeInTheDocument()
   })
 
-  it('does not warn about a plate its owner paid for', async () => {
-    vi.stubGlobal(
-      'fetch',
-      stubFetch({ '/officer/print-queue': [{ ...nearlySpent(), fee: { paidCents: 500, dueCents: 0 } }] }),
-    )
+  it('does not warn about grams its owner\u2019s print credit covers', async () => {
+    vi.stubGlobal('fetch', stubFetch({ '/officer/print-queue': [{ ...nearlySpent(), creditCents: 500 }] }))
 
     renderPage()
-    expect(await screen.findByText(/paid \$5 past the allowance/i)).toBeInTheDocument()
+    await screen.findByText('bracket.stl')
+
+    // 20 g over is 40 cents.
+    typeGrams('40')
+
+    expect(await screen.findByText(/paid from credit \(\$5\)/i)).toBeInTheDocument()
+    expect(screen.queryByText(/past what rowan chen/i)).not.toBeInTheDocument()
+  })
+
+  it('still warns when their credit falls short', async () => {
+    vi.stubGlobal('fetch', stubFetch({ '/officer/print-queue': [{ ...nearlySpent(), creditCents: 30 }] }))
+
+    renderPage()
+    await screen.findByText('bracket.stl')
 
     typeGrams('40')
 
-    expect(screen.queryByText(/past what rowan chen/i)).not.toBeInTheDocument()
+    expect(await screen.findByText(/20 g past what rowan chen/i)).toBeInTheDocument()
+  })
+
+  it('says what a finished print took from credit', async () => {
+    vi.stubGlobal(
+      'fetch',
+      stubFetch({ '/officer/print-queue': [item({ status: 'DONE', gramsUsed: 40, chargedCents: 40 })] }),
+    )
+
+    renderPage()
+    expect(await screen.findByText(/40¢ from print credit|\$0\.40 from print credit/i)).toBeInTheDocument()
   })
 
   /** Both numbers in the box, which is the thing `window.confirm` had nowhere

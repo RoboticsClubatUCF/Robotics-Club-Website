@@ -3,7 +3,7 @@ import { useDialogFocus } from '../../lib/useDialogFocus'
 import { PaymentForm } from '../dues/PaymentForm'
 
 /**
- * Stripe's card form in an overlay, for a print fee. `ConfirmDialog`'s shell; the backdrop doesn't
+ * Stripe's card form in an overlay, for print credit. `ConfirmDialog`'s shell; the backdrop doesn't
  * close it, so a stray click doesn't throw away a card half typed.
  */
 export function PaymentDialog({

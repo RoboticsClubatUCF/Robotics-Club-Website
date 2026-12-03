@@ -1,29 +1,26 @@
 import { roundGrams } from './printAllowance.js'
 
 /**
- * What a member pays for a personal print past their allowance.
+ * What printing past the allowance costs, out of a member's print credit (`printCredit.ts`).
  *
- * Only the grams past the allowance are billed. Under 100 g of them is a flat $5; from 100 g it's
- * $20 a kilogram, never less than the $5, so a bigger print never costs less than a smaller one.
- * Every filament and resin costs the same.
+ * Only the grams past the free allowance are charged, at $20 a kilogram whatever the material.
+ * Credit is added in amounts from $5 (Stripe's fees make less not worth taking) up to a ceiling
+ * that only catches typos.
  */
-export const PRINT_FEE_MIN_CENTS = 500
-export const PRINT_FEE_CENTS_PER_GRAM = 2
-export const PRINT_FEE_FLAT_BELOW_GRAMS = 100
+export const CREDIT_CENTS_PER_GRAM = 2
+export const TOP_UP_MIN_CENTS = 500
+export const TOP_UP_MAX_CENTS = 50_000
 
 /**
- * The grams of one print that land past the allowance, given what was already committed before
- * it. A print that starts under and ends over is billed only for its part over.
+ * The grams of one print that land past the allowance, given what was already counted before
+ * it. A print that starts under and ends over is charged only for its part over.
  */
-export function overGramsFor(committedBefore: number, grams: number, limit: number): number {
-  const before = Math.max(0, committedBefore - limit)
-  const after = Math.max(0, committedBefore + grams - limit)
-  return roundGrams(after - before)
+export function overGramsFor(before: number, grams: number, limit: number): number {
+  const was = Math.max(0, before - limit)
+  const now = Math.max(0, before + grams - limit)
+  return roundGrams(now - was)
 }
 
-/** Cents for that many grams over; zero when nothing is over. */
-export function feeCentsFor(overGrams: number): number {
-  if (overGrams <= 0) return 0
-  if (overGrams < PRINT_FEE_FLAT_BELOW_GRAMS) return PRINT_FEE_MIN_CENTS
-  return Math.max(PRINT_FEE_MIN_CENTS, Math.round(overGrams * PRINT_FEE_CENTS_PER_GRAM))
-}
+/** Cents of credit for that many grams over. */
+export const costCentsFor = (overGrams: number): number =>
+  overGrams <= 0 ? 0 : Math.round(overGrams * CREDIT_CENTS_PER_GRAM)

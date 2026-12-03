@@ -1048,39 +1048,56 @@ export type ApiPrintAllowance = {
   term: ApiTerm
 }
 
-/** What sending a plate as a personal print costs past the allowance, from the server. */
-export type ApiPrintQuote = {
+/** A member's print credit: what's added, less what finished prints past the allowance took. */
+export type ApiCreditStanding = {
+  balanceCents: number
+  /** What prints in the queue will take past the allowance, by their estimates. */
+  heldCents: number
+  /** The balance less what's held: what a new print can use. */
+  availableCents: number
+}
+
+/** What sending a plate as a personal print takes from credit, from the server. */
+export type ApiPrintQuote = ApiCreditStanding & {
   limitGrams: number
   committedGrams: number
   grams: number
   overGrams: number
-  feeCents: number
-  paidCents: number
-  dueCents: number
-  /** False without Stripe keys: an officer collects instead. */
+  costCents: number
+  /** Credit covers it and isn't below zero. */
+  covered: boolean
+  /** False without Stripe keys: nothing is charged and nothing is refused. */
   paymentsEnabled: boolean
-  /** A resin bill still unpaid, which blocks sending until it's paid on the printing page. */
-  owedCents: number
+  centsPerGram: number
 }
 
-/** A Stripe payment intent for a print fee. */
-export type ApiPrintCheckout = {
+/** One line of credit: a top-up, or what a finished print took. */
+export type ApiCreditLine = {
+  id: string
+  kind: 'TOP_UP' | 'CHARGE'
+  /** Positive for a top-up, negative for a charge. */
+  amountCents: number
+  refundedCents: number
+  grams: number | null
+  label: string | null
+  receiptUrl: string | null
+  settledAt: string | null
+}
+
+/** `GET /api/print/credit`. */
+export type ApiPrintCredit = ApiCreditStanding & {
+  paymentsEnabled: boolean
+  minTopUpCents: number
+  maxTopUpCents: number
+  centsPerGram: number
+  lines: ApiCreditLine[]
+}
+
+/** A Stripe payment intent to add credit. */
+export type ApiCreditCheckout = {
   clientSecret: string
   paymentIntentId: string
   amountCents: number
-}
-
-/** A print fee, from `GET /api/print/payments`. */
-export type ApiPrintPayment = {
-  id: string
-  status: 'DUE' | 'PAID' | 'CANCELED' | 'REFUNDED'
-  grams: number
-  amountCents: number
-  refundedCents: number
-  receiptUrl: string | null
-  paidAt: string | null
-  createdAt: string
-  request: { id: string; fileName: string } | null
 }
 
 /** The same request on the officer queue, which also names who asked. */
@@ -1097,8 +1114,10 @@ export type ApiPrintQueueItem = ApiPrintRequest & {
       those are uncapped, and a balance beside one would invite weighing it against
       a budget it doesn't come out of. */
   allowance: ApiPrintAllowance | null
-  /** Fees past the allowance on this print: paid before sending, or billed after. */
-  fee: { paidCents: number; dueCents: number } | null
+  /** What finishing it took from the owner's print credit, or null when nothing. */
+  chargedCents: number | null
+  /** The owner's print credit on a personal print, or null (a project print, or no Stripe). */
+  creditCents: number | null
   /** A sliced plate's .3mf is ready to download, or null when there isn't one. */
   sliceFile: { layers: number | null; filamentMeters: number | null } | null
   /** Goes on the picture's address. Null when the caller gets none or there's no mesh to draw. */

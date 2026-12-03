@@ -201,6 +201,17 @@ export const roundGrams = (value: number): number => Math.round(value * 100) / 1
 /** Grams as the page prints them, and the one place the unit is spelled. */
 export const grams = (value: number): string => `${String(roundGrams(value))} g`
 
+/** Cents of print credit a gram past the allowance takes. Mirrors `printFees.ts`. */
+export const CREDIT_CENTS_PER_GRAM = 2
+
+/** What a print of `printGrams` takes from credit, after `usedGrams` already finished. Mirrors `printFees.ts`. */
+export function creditCostCents(usedGrams: number, printGrams: number, limitGrams: number): number {
+  const over = roundGrams(
+    Math.max(0, usedGrams + printGrams - limitGrams) - Math.max(0, usedGrams - limitGrams),
+  )
+  return over <= 0 ? 0 : Math.round(over * CREDIT_CENTS_PER_GRAM)
+}
+
 /**
  * How many, when it is worth saying. One of a thing is what almost every
  * request is, so printing "×1" on all of them would be noise on every row to

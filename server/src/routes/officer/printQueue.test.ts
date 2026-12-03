@@ -381,7 +381,7 @@ describe('an operator', () => {
     expect(officer.status).toBe(200)
   })
 
-  it('bills a print with no estimate for its grams past the allowance when it is done', async () => {
+  it('lets credit pay for grams past the allowance, and takes them from it when done', async () => {
     cards.on = true
     try {
       await prisma.printRequest.create({
@@ -394,21 +394,44 @@ describe('an operator', () => {
           ...term,
         },
       })
-      const id = await print('member')
-      expect((await move(id, { status: 'DONE', gramsUsed: 300, overAllowance: true }, 'officer')).status).toBe(200)
-
-      const fees = await app.request('/api/print/payments', { headers: { cookie: cookies.member } })
-      expect(await fees.json()).toMatchObject({
-        payments: [{ status: 'DUE', grams: 295, amountCents: 590, request: { id } }],
+      await prisma.printCredit.create({
+        data: { userId: ids.member, kind: 'TOP_UP', status: 'SETTLED', amountCents: 500, settledAt: new Date() },
       })
+      const id = await print('member')
+      // 15 g over is 30 cents, which the $5 covers: no override needed, even from an operator.
+      expect((await move(id, { status: 'DONE', gramsUsed: 20 }, 'operator')).status).toBe(200)
+
       const { rows } = await queue('officer', '?all=1')
-      expect(rows.find((row) => row.id === id)).toMatchObject({ fee: { paidCents: 0, dueCents: 590 } })
+      expect(rows.find((row) => row.id === id)).toMatchObject({ chargedCents: 30, creditCents: 470 })
     } finally {
       cards.on = false
     }
   })
 
-  it('bills nothing where the site takes no cards', async () => {
+  it('leaves credit below zero after an override past it', async () => {
+    cards.on = true
+    try {
+      await prisma.printRequest.create({
+        data: {
+          userId: ids.member,
+          fileName: `${PREFIX}history.stl`,
+          fileSize: 10,
+          status: PrintRequestStatus.DONE,
+          gramsUsed: env.PERSONAL_PRINT_GRAMS,
+          ...term,
+        },
+      })
+      const id = await print('member')
+      expect((await move(id, { status: 'DONE', gramsUsed: 50 }, 'operator')).status).toBe(409)
+      expect((await move(id, { status: 'DONE', gramsUsed: 50, overAllowance: true }, 'officer')).status).toBe(200)
+      const charge = await prisma.printCredit.findFirst({ where: { requestId: id } })
+      expect(charge).toMatchObject({ kind: 'CHARGE', amountCents: -100 })
+    } finally {
+      cards.on = false
+    }
+  })
+
+  it('charges nothing where the site takes no cards', async () => {
     const id = await print('member')
     await prisma.printRequest.create({
       data: {
@@ -421,7 +444,7 @@ describe('an operator', () => {
       },
     })
     expect((await move(id, { status: 'DONE', gramsUsed: 50, overAllowance: true }, 'officer')).status).toBe(200)
-    expect(await prisma.printPayment.count({ where: { requestId: id } })).toBe(0)
+    expect(await prisma.printCredit.count({ where: { requestId: id } })).toBe(0)
   })
 
   it('cannot start a print for somebody with nothing left; an officer can', async () => {

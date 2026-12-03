@@ -4,7 +4,6 @@ import type {
   ApiDraft,
   ApiPlacement,
   ApiPlateObject,
-  ApiPrintCheckout,
   ApiPrintQuote,
   ApiPrintRequest,
 } from '../api/api'
@@ -55,10 +54,8 @@ export interface PlateSource {
   addModel: (file: File, object: { id: string } & ApiPlacement) => Promise<ApiDraft>
   slice: () => Promise<void>
   submit: (details: { projectId: string | null; notes: string }) => Promise<{ fileName: string }>
-  /** What a personal send costs past the allowance. The practice plate has none. */
+  /** What a personal send takes from print credit. The practice plate has none. */
   quote?: () => Promise<ApiPrintQuote>
-  /** A payment intent for that fee. */
-  checkout?: () => Promise<ApiPrintCheckout>
   /** Practice plates allow simulated requests only in the sending module. */
   canSubmit?: boolean
   /** The training's plate: sending it reaches no officer, which the request dialog says. */
@@ -300,14 +297,6 @@ export function useDraft(id: string | undefined, fresh: PlateChoice): PlateSourc
     return postJson<ApiPrintQuote>(`/print/drafts/${target.current}/quote`, { revision: revision.current })
   }, [flush])
 
-  const checkout = useCallback(async () => {
-    if (!target.current) throw new Error('nothing to pay for')
-    await flush()
-    return postJson<ApiPrintCheckout>(`/print/drafts/${target.current}/checkout`, {
-      revision: revision.current,
-    })
-  }, [flush])
-
   const discard = useCallback(async () => {
     if (!target.current) return
     if (timer.current) clearTimeout(timer.current)
@@ -327,7 +316,6 @@ export function useDraft(id: string | undefined, fresh: PlateChoice): PlateSourc
     slice,
     submit,
     quote,
-    checkout,
     discard,
     saving,
     unsaved,

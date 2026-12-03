@@ -405,11 +405,13 @@ describe('a sliced plate', () => {
     committedGrams: 480,
     grams: 36.2,
     overGrams: 16.2,
-    feeCents: 500,
-    paidCents: 0,
-    dueCents: 500,
+    costCents: 32,
+    covered: true,
     paymentsEnabled: false,
-    owedCents: 0,
+    centsPerGram: 2,
+    balanceCents: 0,
+    heldCents: 0,
+    availableCents: 0,
     ...over,
   })
 
@@ -426,7 +428,7 @@ describe('a sliced plate', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'REQUEST PRINT' }))
     const dialog = screen.getByRole('dialog')
-    expect(await within(dialog).findByText(/16.2 g past your allowance.*\$5, paid to an officer/i)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/16.2 g past your allowance.*An officer decides/i)).toBeInTheDocument()
     expect(within(dialog).queryByText(/Practice only/)).not.toBeInTheDocument()
 
     fireEvent.change(within(dialog).getByLabelText(/special requests/i), { target: { value: 'Black please' } })
@@ -437,12 +439,12 @@ describe('a sliced plate', () => {
     expect(bodyOf(call[1])).toEqual({ revision: 3, projectId: null, notes: 'Black please' })
   })
 
-  it('takes payment for the grams over before sending, where cards are on', async () => {
+  it('sends a plate past the allowance that print credit covers', async () => {
     const fetchStub = stubFetch({
       '/print/workspace': workspace(),
       '/me/print-allowance': allowance,
-      '/print/drafts/d1/checkout': { clientSecret: 'pi_1_secret', paymentIntentId: 'pi_1', amountCents: 500 },
-      '/print/drafts/d1/quote': quote({ paymentsEnabled: true }),
+      '/print/drafts/d1/submit': { id: 'd1', fileName: 'bracket.stl' },
+      '/print/drafts/d1/quote': quote({ paymentsEnabled: true, balanceCents: 500, availableCents: 500 }),
       '/print/drafts/d1': draft({ slice: readySlice() }),
     })
     vi.stubGlobal('fetch', fetchStub)
@@ -450,20 +452,20 @@ describe('a sliced plate', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'REQUEST PRINT' }))
     const dialog = screen.getByRole('dialog')
-    fireEvent.click(await within(dialog).findByRole('button', { name: 'PAY $5 AND SEND' }))
+    expect(await within(dialog).findByText(/about \$0\.32 from your print credit when it's done/)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'SEND IT' }))
 
-    expect(await screen.findByRole('dialog', { name: 'Pay $5 to send it' })).toBeInTheDocument()
-    expect(fetchStub.mock.calls.some((c) => urlOf(c[0]).endsWith('/checkout'))).toBe(true)
-    expect(fetchStub.mock.calls.some((c) => urlOf(c[0]).endsWith('/submit'))).toBe(false)
+    expect(await screen.findByText('the printing page')).toBeInTheDocument()
+    expect(fetchStub.mock.calls.some((c) => urlOf(c[0]).endsWith('/submit'))).toBe(true)
   })
 
-  it('asks only for the difference on a plate edited after paying', async () => {
+  it('holds the send when print credit falls short, and points at where to add it', async () => {
     vi.stubGlobal(
       'fetch',
       stubFetch({
         '/print/workspace': workspace(),
         '/me/print-allowance': allowance,
-        '/print/drafts/d1/quote': quote({ feeCents: 600, paidCents: 500, dueCents: 100, paymentsEnabled: true }),
+        '/print/drafts/d1/quote': quote({ paymentsEnabled: true, covered: false, balanceCents: 20, availableCents: 20 }),
         '/print/drafts/d1': draft({ slice: readySlice() }),
       }),
     )
@@ -471,26 +473,9 @@ describe('a sliced plate', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'REQUEST PRINT' }))
     const dialog = screen.getByRole('dialog')
-    expect(await within(dialog).findByText(/\$1 more, paid before it's sent/)).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'PAY $1 AND SEND' })).toBeEnabled()
-  })
-
-  it('holds the send while a resin bill is unpaid', async () => {
-    vi.stubGlobal(
-      'fetch',
-      stubFetch({
-        '/print/workspace': workspace(),
-        '/me/print-allowance': allowance,
-        '/print/drafts/d1/quote': quote({ owedCents: 640, paymentsEnabled: true }),
-        '/print/drafts/d1': draft({ slice: readySlice() }),
-      }),
-    )
-    renderAt('/dashboard/print/slicer/d1')
-
-    fireEvent.click(await screen.findByRole('button', { name: 'REQUEST PRINT' }))
-    const dialog = screen.getByRole('dialog')
-    expect(await within(dialog).findByText(/Pay the \$6\.40 you owe/)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/\$0\.32 of print credit, and you have \$0\.20 free/)).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'SEND IT' })).toBeDisabled()
+    expect(within(dialog).getByRole('link', { name: 'ADD CREDIT →' })).toHaveAttribute('href', '/dashboard/print')
   })
 
   it('says a stale slice is stale', async () => {

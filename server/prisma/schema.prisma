@@ -188,7 +188,7 @@ model User {
   createdEvents     Event[]           @relation("createdEvents")
   storedFiles       StoredFile[]
   printRequests     PrintRequest[]
-  printPayments     PrintPayment[]
+  printCredit       PrintCredit[]
   decidedPrints     PrintRequest[]    @relation("decidedPrints")
   printQueueGrants  User[]            @relation("printQueueGrants")
   loans             EquipmentLoan[]
@@ -1080,7 +1080,7 @@ model PrintRequest {
   decidedById String? @map("decided_by_id")
   decidedBy   User?   @relation("decidedPrints", fields: [decidedById], references: [id], onDelete: SetNull)
 
-  payments PrintPayment[]
+  creditCharge PrintCredit?
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -2143,51 +2143,59 @@ enum DuesPlan {
 /// Stripe's own vocabulary, narrowed to the outcomes that mean something here.
 /// `PENDING` is a payment intent that has been created and not yet paid, which
 /// is the state most abandoned checkouts stay in for good.
-/// Where a print fee stands. Stripe's own intent states collapse into DUE until the money lands.
-enum PrintPaymentStatus {
-  DUE
-  PAID
-  CANCELED
-  REFUNDED
+/// A line in a member's print credit: money in, or a print's grams past the allowance taken out.
+enum PrintCreditKind {
+  TOP_UP
+  CHARGE
 }
 
-/// A fee for the grams of a personal print past the member's allowance (`printing/printFees.ts`).
+/// A top-up waits as PENDING until Stripe says the money arrived. Charges are SETTLED when written.
+enum PrintCreditStatus {
+  PENDING
+  SETTLED
+  CANCELED
+}
+
+/// Print credit (`printing/printCredit.ts`): money a member adds ahead of time, from which the grams
+/// of personal prints past the free allowance are paid.
 ///
-/// A sliced plate is quoted from Orca's estimate and paid before SUBMIT lets it into the queue. The
-/// row is written at checkout and tied to the draft, so unsubmitting or closing the tab keeps it. A
-/// resin print has no estimate, so its row is written when an officer marks it DONE
-/// (`owedAfterPrint`), and the member can't send another personal print until it's paid.
-///
-/// Grams and amount are frozen when the row is made; the browser never names a price.
-model PrintPayment {
+/// A ledger, so the balance is counted, never stored, like the allowance: the sum of SETTLED
+/// `amountCents` less what Stripe refunded. A top-up is positive and written at checkout, PENDING
+/// until Stripe confirms it. A charge is negative and written when an officer marks a print DONE,
+/// at the grams actually used, one per print (`requestId` is unique). The balance can go below
+/// zero when an officer finishes a print past what the member had; nothing personal can be sent
+/// until it's topped back up.
+model PrintCredit {
   id String @id @default(uuid(7))
 
   userId String @map("user_id")
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  /// `SetNull` so a discarded draft's payment stays on record while it's refunded.
-  requestId String?       @map("request_id")
+  kind        PrintCreditKind
+  status      PrintCreditStatus
+  /// Positive for a top-up, negative for a charge.
+  amountCents Int               @map("amount_cents")
+  /// Refunded at Stripe on a top-up (the dashboard, read back by the webhook).
+  refundedCents Int             @default(0) @map("refunded_cents")
+
+  /// A charge's print and the grams past the allowance it paid for. `SetNull` keeps the line when
+  /// a request row goes.
+  requestId String?       @unique @map("request_id")
   request   PrintRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  grams     Decimal?      @db.Decimal(8, 2)
+  /// The file name, so the history still reads after the request is gone.
+  label     String?
 
-  /// The grams billed: only those past the allowance.
-  grams          Decimal            @db.Decimal(8, 2)
-  amountCents    Int                @map("amount_cents")
-  refundedCents  Int                @default(0) @map("refunded_cents")
-  status         PrintPaymentStatus @default(DUE)
-  owedAfterPrint Boolean            @default(false) @map("owed_after_print")
-
-  /// Null on a resin fee nobody has started paying. Unique for the reason dues' is: the webhook
-  /// and the page's sync race, and only Postgres can say which got there first.
+  /// A top-up's intent. Unique for the reason dues' is: the webhook and the page's sync race.
   stripePaymentIntentId String? @unique @map("stripe_payment_intent_id")
   receiptUrl            String? @map("receipt_url")
 
-  paidAt    DateTime? @map("paid_at")
+  settledAt DateTime? @map("settled_at")
   createdAt DateTime  @default(now()) @map("created_at")
   updatedAt DateTime  @updatedAt @map("updated_at")
 
   @@index([userId, status])
-  @@index([requestId])
-  @@map("print_payments")
+  @@map("print_credit")
 }
 
 enum DuesPaymentStatus {

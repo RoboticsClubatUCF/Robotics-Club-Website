@@ -39,6 +39,7 @@ import {
   INFILL_PATTERNS,
   actionPhrase,
   actualSettings,
+  creditCostCents,
   grams,
   hasInfill,
   isCancel,
@@ -178,15 +179,26 @@ const chargedOn = (request: ApiPrintQueueItem, draft: Draft): number | null =>
   typedGrams(draft) ??
   (request.estimatedGrams === null ? null : chargedGrams(request.estimatedGrams))
 
-/** Its owner paid for the grams past their allowance when they sent it, so nobody overrides. */
-const prepaid = (request: ApiPrintQueueItem): boolean => (request.fee?.paidCents ?? 0) > 0
+/**
+ * Its owner's print credit pays for the grams past their allowance, so nobody overrides. The
+ * server checks the same before it lets the move through.
+ */
+const creditCovers = (request: ApiPrintQueueItem, printGrams: number | null): boolean =>
+  printGrams !== null &&
+  request.allowance !== null &&
+  request.creditCents !== null &&
+  request.creditCents >=
+    creditCostCents(request.allowance.usedGrams, printGrams, request.allowance.limitGrams)
 
 /**
  * A personal print already past what its owner has left, before anything is printed: nothing
  * left at all, or a plate whose estimate is more than what is. Only an officer starts one.
  */
 const pastAllowance = (request: ApiPrintQueueItem): boolean =>
-  !prepaid(request) &&
+  !creditCovers(
+    request,
+    request.estimatedGrams === null ? null : chargedGrams(request.estimatedGrams),
+  ) &&
   request.allowance !== null &&
   (request.allowance.remainingGrams <= 0 ||
     (request.estimatedGrams !== null &&
@@ -382,7 +394,7 @@ export function OfficerPrintQueuePage() {
      * second sentence, let alone the numbers.
      */
     const over =
-      status === 'DONE' && request.allowance && gramsUsed !== null && !prepaid(request)
+      status === 'DONE' && request.allowance && gramsUsed !== null && !creditCovers(request, gramsUsed)
         ? roundGrams(gramsUsed - request.allowance.remainingGrams)
         : 0
 
@@ -601,10 +613,6 @@ function SettleDialog({
       {!done && request.allowance && (
         <p>Nothing comes off their allowance for a print that was not finished.</p>
       )}
-
-      {!done && request.fee && request.fee.paidCents > 0 && (
-        <p>The {formatMoney(request.fee.paidCents)} they paid for it is refunded.</p>
-      )}
     </ConfirmDialog>
   )
 }
@@ -669,9 +677,15 @@ function QueueRow({
   const sliced = request.slicedWith !== null
   const typed = chargedOn(request, draft)
   const over =
-    request.allowance && typed !== null && !prepaid(request)
+    request.allowance && typed !== null && !creditCovers(request, typed)
       ? roundGrams(typed - request.allowance.remainingGrams)
       : 0
+  // Past what's left, but the owner's credit pays for it: said, so it isn't mistaken for an override.
+  const paidFromCredit =
+    request.allowance !== null &&
+    typed !== null &&
+    typed > request.allowance.remainingGrams &&
+    creditCovers(request, typed)
   const field = 'select border-rule bg-base-200 h-8 min-h-8 py-0 text-[12px]'
 
   return (
@@ -746,12 +760,17 @@ function QueueRow({
               {grams(request.allowance.limitGrams)} this semester
             </p>
           )}
-          {request.fee && (request.fee.paidCents > 0 || request.fee.dueCents > 0) && (
+          {request.chargedCents !== null ? (
             <p className="text-faint mt-0.5 font-mono text-[10px] font-medium tracking-[0.12em] uppercase">
-              {request.fee.paidCents > 0
-                ? `Paid ${formatMoney(request.fee.paidCents)} past the allowance`
-                : `${formatMoney(request.fee.dueCents)} fee owed`}
+              {formatMoney(request.chargedCents)} from print credit
             </p>
+          ) : (
+            !settled &&
+            paidFromCredit && (
+              <p className="text-faint mt-0.5 font-mono text-[10px] font-medium tracking-[0.12em] uppercase">
+                Past the allowance, paid from credit ({formatMoney(request.creditCents ?? 0)})
+              </p>
+            )
           )}
         </div>
       </div>

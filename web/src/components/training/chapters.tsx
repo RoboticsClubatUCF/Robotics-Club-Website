@@ -1089,11 +1089,11 @@ export const CHAPTERS: Chapter[] = [
         title: 'Check: going over',
         question: 'You have 100 g of your allowance left and send a personal print that needs 120 g. What happens?',
         options: [
-          { text: 'It’s refused', why: 'Going over is allowed, but you pay for the grams past your allowance.' },
+          { text: 'It’s refused', why: 'Going over is allowed when your print credit covers the grams past your allowance.' },
           {
-            text: 'It’s sent, and you pay for the 20 g over',
+            text: 'It’s sent, and the 20 g over comes out of your print credit',
             right: true,
-            why: 'Right. Only the grams past your allowance: $5 under 100 g, then $20 a kilogram. You pay before it’s sent, and get it back if an officer declines it.',
+            why: 'Right. Only the grams past your allowance, at 2¢ a gram, taken when it’s done. Add credit on the printing page first.',
           },
           { text: 'It’s charged to a project', why: 'Only if you choose a project you’re on.' },
         ],
