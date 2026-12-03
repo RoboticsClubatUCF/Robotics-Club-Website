@@ -7,6 +7,7 @@ import type {
   ApiDraftSlice,
   ApiPlateObject,
   ApiPrintAllowance,
+  ApiPrintQuote,
   ApiSlicerWorkspace,
   ApiTerm,
 } from '../../lib/api/api'
@@ -95,7 +96,7 @@ const workspace = (over: Partial<ApiSlicerWorkspace> = {}): ApiSlicerWorkspace =
   ...over,
 })
 
-const allowance: ApiPrintAllowance = { limitGrams: 500, usedGrams: 480, remainingGrams: 20, term }
+const allowance: ApiPrintAllowance = { limitGrams: 500, usedGrams: 480, remainingGrams: 20, heldGrams: 0, term }
 
 const readySlice = (over: Partial<ApiDraftSlice> = {}): ApiDraftSlice => ({
   state: 'READY',
@@ -399,11 +400,25 @@ describe('a sliced plate', () => {
     expect(screen.getByRole('button', { name: 'REQUEST PRINT' })).toBeEnabled()
   })
 
+  const quote = (over: Partial<ApiPrintQuote> = {}): ApiPrintQuote => ({
+    limitGrams: 500,
+    committedGrams: 480,
+    grams: 36.2,
+    overGrams: 16.2,
+    feeCents: 500,
+    paidCents: 0,
+    dueCents: 500,
+    paymentsEnabled: false,
+    owedCents: 0,
+    ...over,
+  })
+
   it('warns before sending a personal print past the allowance, then sends it', async () => {
     const fetchStub = stubFetch({
       '/print/workspace': workspace(),
       '/me/print-allowance': allowance,
       '/print/drafts/d1/submit': { id: 'd1', fileName: 'bracket.stl' },
+      '/print/drafts/d1/quote': quote(),
       '/print/drafts/d1': draft({ slice: readySlice() }),
     })
     vi.stubGlobal('fetch', fetchStub)
@@ -411,7 +426,7 @@ describe('a sliced plate', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'REQUEST PRINT' }))
     const dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByText(/16.2 g past what you have left/i)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/16.2 g past your allowance.*\$5, paid to an officer/i)).toBeInTheDocument()
     expect(within(dialog).queryByText(/Practice only/)).not.toBeInTheDocument()
 
     fireEvent.change(within(dialog).getByLabelText(/special requests/i), { target: { value: 'Black please' } })
@@ -420,6 +435,44 @@ describe('a sliced plate', () => {
     expect(await screen.findByText('the printing page')).toBeInTheDocument()
     const call = fetchStub.mock.calls.find((c) => urlOf(c[0]).endsWith('/submit'))!
     expect(bodyOf(call[1])).toEqual({ revision: 3, projectId: null, notes: 'Black please' })
+  })
+
+  it('takes payment for the grams over before sending, where cards are on', async () => {
+    const fetchStub = stubFetch({
+      '/print/workspace': workspace(),
+      '/me/print-allowance': allowance,
+      '/print/drafts/d1/checkout': { clientSecret: 'pi_1_secret', paymentIntentId: 'pi_1', amountCents: 500 },
+      '/print/drafts/d1/quote': quote({ paymentsEnabled: true }),
+      '/print/drafts/d1': draft({ slice: readySlice() }),
+    })
+    vi.stubGlobal('fetch', fetchStub)
+    renderAt('/dashboard/print/slicer/d1')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'REQUEST PRINT' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'PAY $5 AND SEND' }))
+
+    expect(await screen.findByRole('dialog', { name: 'Pay $5 to send it' })).toBeInTheDocument()
+    expect(fetchStub.mock.calls.some((c) => urlOf(c[0]).endsWith('/checkout'))).toBe(true)
+    expect(fetchStub.mock.calls.some((c) => urlOf(c[0]).endsWith('/submit'))).toBe(false)
+  })
+
+  it('holds the send while a resin bill is unpaid', async () => {
+    vi.stubGlobal(
+      'fetch',
+      stubFetch({
+        '/print/workspace': workspace(),
+        '/me/print-allowance': allowance,
+        '/print/drafts/d1/quote': quote({ owedCents: 640, paymentsEnabled: true }),
+        '/print/drafts/d1': draft({ slice: readySlice() }),
+      }),
+    )
+    renderAt('/dashboard/print/slicer/d1')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'REQUEST PRINT' }))
+    const dialog = screen.getByRole('dialog')
+    expect(await within(dialog).findByText(/Pay the \$6\.40 you owe/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'SEND IT' })).toBeDisabled()
   })
 
   it('says a stale slice is stale', async () => {

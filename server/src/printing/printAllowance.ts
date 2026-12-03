@@ -38,6 +38,12 @@ export interface PrintAllowance {
    * bottomed out at zero would hide exactly the case the override exists for.
    */
   remainingGrams: number
+  /**
+   * Orca's estimates for personal plates sent this term and not yet finished. Not in
+   * `remainingGrams`, which is what's been printed, but counted before a new print is charged
+   * (`printFees.ts`), or a member could queue several big prints while still under.
+   */
+  heldGrams: number
   /** The term this balance belongs to, so a page can name when it resets. */
   term: Term
 }
@@ -49,12 +55,13 @@ export interface PrintAllowance {
 export const roundGrams = (grams: number): number => Math.round(grams * 100) / 100
 
 /** Summed in Postgres as `numeric`, so exact; only the subtraction happens out here. */
-const build = (spent: Prisma.Decimal | null, term: Term): PrintAllowance => {
+const build = (spent: Prisma.Decimal | null, held: number | null, term: Term): PrintAllowance => {
   const usedGrams = spent === null ? 0 : spent.toNumber()
   return {
     limitGrams: env.PERSONAL_PRINT_GRAMS,
     usedGrams,
     remainingGrams: roundGrams(env.PERSONAL_PRINT_GRAMS - usedGrams),
+    heldGrams: roundGrams(held ?? 0),
     term,
   }
 }
@@ -63,6 +70,14 @@ const build = (spent: Prisma.Decimal | null, term: Term): PrintAllowance => {
 const spentIn = (term: TermKey) => ({
   projectId: null,
   status: PrintRequestStatus.DONE,
+  termYear: term.termYear,
+  termSeason: term.termSeason,
+})
+
+/** Sent and not finished: a plate's estimate holds its grams until an officer records the real figure. */
+const heldIn = (term: TermKey) => ({
+  projectId: null,
+  status: { in: [PrintRequestStatus.PENDING, PrintRequestStatus.PRINTING] },
   termYear: term.termYear,
   termSeason: term.termSeason,
 })
@@ -85,15 +100,19 @@ export async function allowanceIn(
   userId: string,
   term: TermKey,
 ): Promise<PrintAllowance> {
-  const [spent, dates] = await Promise.all([
+  const [spent, held, dates] = await Promise.all([
     prisma.printRequest.aggregate({
       where: { userId, ...spentIn(term) },
       _sum: { gramsUsed: true },
     }),
+    prisma.printRequest.aggregate({
+      where: { userId, ...heldIn(term) },
+      _sum: { estimatedGrams: true },
+    }),
     getTerm(term.termYear, term.termSeason),
   ])
 
-  return build(spent._sum.gramsUsed, dates)
+  return build(spent._sum.gramsUsed, held._sum.estimatedGrams, dates)
 }
 
 /** One member's balance for the term we are in now — the member's own view. */
@@ -132,11 +151,16 @@ export async function allowancesFor(
 
   const wanted = [...unique.values()]
 
-  const [spent, terms] = await Promise.all([
+  const [spent, held, terms] = await Promise.all([
     prisma.printRequest.groupBy({
       by: ['userId', 'termYear', 'termSeason'],
       where: { OR: wanted.map((pair) => ({ userId: pair.userId, ...spentIn(pair) })) },
       _sum: { gramsUsed: true },
+    }),
+    prisma.printRequest.groupBy({
+      by: ['userId', 'termYear', 'termSeason'],
+      where: { OR: wanted.map((pair) => ({ userId: pair.userId, ...heldIn(pair) })) },
+      _sum: { estimatedGrams: true },
     }),
     // Distinct terms only — a live queue has one or two, and `getTerm` is
     // served from the day-long calendar cache besides.
@@ -155,6 +179,9 @@ export async function allowancesFor(
   const used = new Map(
     spent.map((row) => [allowanceKey(row.userId, row), row._sum.gramsUsed]),
   )
+  const holding = new Map(
+    held.map((row) => [allowanceKey(row.userId, row), row._sum.estimatedGrams]),
+  )
 
   return new Map(
     wanted.map((pair) => {
@@ -162,7 +189,7 @@ export async function allowancesFor(
       // Non-null: every distinct term in `wanted` was just looked up above.
       const term = dates.get(`${pair.termYear}:${pair.termSeason}`)!
 
-      return [key, build(used.get(key) ?? null, term)]
+      return [key, build(used.get(key) ?? null, holding.get(key) ?? null, term)]
     }),
   )
 }

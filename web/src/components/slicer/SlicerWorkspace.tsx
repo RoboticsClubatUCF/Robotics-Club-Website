@@ -1,15 +1,19 @@
 import { ChevronLeft, X } from 'lucide-react'
 import { type ReactNode, type RefObject, useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { ApiError } from '../../lib/api/api'
+import { ApiError, postJson } from '../../lib/api/api'
 import type {
   ApiBed,
   ApiMyProject,
   ApiPlacement,
   ApiPlateObject,
   ApiPrintAllowance,
+  ApiPrintCheckout,
+  ApiPrintPayment,
+  ApiPrintQuote,
   ApiSlicerWorkspace,
 } from '../../lib/api/api'
+import { formatMoney } from '../../lib/dues/dues'
 import { arrange, freeSpot } from '../../lib/slicer/arrange'
 import { type CameraMoves, viewKey } from '../../lib/slicer/camera'
 import { restingFaces } from '../../lib/slicer/faces'
@@ -26,6 +30,7 @@ import { type PlateSource, useDraft } from '../../lib/slicer/useDraft'
 import { type PreviewLoad, usePreview } from '../../lib/slicer/usePreview'
 import { useDialogFocus } from '../../lib/useDialogFocus'
 import { ErrorDialog } from '../shared/ErrorDialog'
+import { PaymentDialog } from '../shared/PaymentDialog'
 import { FormEyebrow, FormHeading } from '../shared/formChrome'
 import { ObjectPanel, type PlateWarning } from './ObjectPanel'
 import { PlateToolbar } from './PlateToolbar'
@@ -236,6 +241,13 @@ export function WorkspaceView({
   const [uploading, setUploading] = useState(false)
   const [slicing, setSlicing] = useState(false)
   const [sending, setSending] = useState<'closed' | 'open' | 'sending'>('closed')
+  // The fee for sending it as a personal print, fetched when the send dialog opens.
+  const [quote, setQuote] = useState<ApiPrintQuote | 'loading' | 'failed' | null>(null)
+  const [paying, setPaying] = useState<{
+    checkout: ApiPrintCheckout
+    overGrams: number
+    details: { projectId: string | null; notes: string }
+  } | null>(null)
   // Said once, on arriving from the printing page's EDIT.
   const [backFromQueue, setBackFromQueue] = useState(fromQueue)
   // Plates to step back to and forward to again, newest last.
@@ -537,8 +549,63 @@ export function WorkspaceView({
     }
   }
 
+  const openSend = async () => {
+    setSending('open')
+    if (!plate.quote) return
+    setQuote('loading')
+    try {
+      setQuote(await plate.quote())
+    } catch {
+      setQuote('failed')
+    }
+  }
+
   const send = async (details: { projectId: string | null; notes: string }) => {
     if (plate.canSubmit === false) return
+    const due =
+      details.projectId === null &&
+      typeof quote === 'object' &&
+      quote !== null &&
+      quote.paymentsEnabled &&
+      quote.owedCents === 0 &&
+      quote.dueCents > 0
+    if (due && plate.checkout) {
+      setSending('sending')
+      try {
+        const checkout = await plate.checkout()
+        setPaying({ checkout, overGrams: quote.overGrams, details })
+        setSending('closed')
+      } catch (error) {
+        setSending('closed')
+        setProblem({ title: `The payment didn't start`, message: explain(error, `It didn't go through. Try again in a moment.`) })
+        if (error instanceof ApiError && error.status === 409) void plate.reload()
+      }
+      return
+    }
+    await submitNow(details)
+  }
+
+  /** The intent the card form confirmed, checked with the server, then the plate is sent. */
+  const paid = async (paymentIntentId: string) => {
+    const details = paying?.details
+    setPaying(null)
+    try {
+      const result = await postJson<Pick<ApiPrintPayment, 'status'>>('/print/payments/sync', { paymentIntentId })
+      if (result.status !== 'PAID') {
+        setProblem({
+          title: `The plate wasn't sent`,
+          message: `The payment is still going through. Press REQUEST PRINT again in a minute; you won't be charged twice.`,
+        })
+        return
+      }
+    } catch (error) {
+      setProblem({ title: `The plate wasn't sent`, message: explain(error, `Couldn't check the payment. Press REQUEST PRINT again in a moment.`) })
+      return
+    }
+    if (details) await submitNow(details)
+  }
+
+  const submitNow = async (details: { projectId: string | null; notes: string }) => {
     setSending('sending')
     try {
       const sent = await plate.submit(details)
@@ -561,7 +628,7 @@ export function WorkspaceView({
   useEffect(() => {
     keys.current = (event: KeyboardEvent) => {
       if (event.defaultPrevented || typing(event.target)) return
-      if (problem || sending !== 'closed' || drawer || inDialog(event.target)) return
+      if (problem || paying || sending !== 'closed' || drawer || inDialog(event.target)) return
       if (onPlate(event.target) && viewKey(event, camera.current, false)) {
         event.preventDefault()
         return
@@ -742,7 +809,7 @@ export function WorkspaceView({
             data-coach="request"
             onClick={() => {
               if (plate.canSubmit === false) return
-              setSending('open')
+              void openSend()
             }}
             disabled={!editable || !sliced || plate.canSubmit === false}
             title={plate.canSubmit === false ? 'Practice requests are only available in Sending it to print.' : undefined}
@@ -939,6 +1006,7 @@ export function WorkspaceView({
           seconds={slice.estimatedSeconds}
           projects={projects}
           allowance={allowance}
+          quote={quote}
           practice={plate.practice === true}
           busy={sending === 'sending'}
           onSubmit={(details) => {
@@ -948,6 +1016,26 @@ export function WorkspaceView({
             if (sending !== 'sending') setSending('closed')
           }}
         />
+      )}
+
+      {paying && (
+        <PaymentDialog
+          title={`Pay ${formatMoney(paying.checkout.amountCents)} to send it`}
+          clientSecret={paying.checkout.clientSecret}
+          amountCents={paying.checkout.amountCents}
+          returnPath="/dashboard/print"
+          onPaid={(paymentIntentId) => {
+            void paid(paymentIntentId)
+          }}
+          onDismiss={() => {
+            setPaying(null)
+          }}
+        >
+          <p>
+            For the {paying.overGrams} g past your allowance. It goes to the officers once it's paid, and
+            comes back to you if they decline it.
+          </p>
+        </PaymentDialog>
       )}
     </div>
   )

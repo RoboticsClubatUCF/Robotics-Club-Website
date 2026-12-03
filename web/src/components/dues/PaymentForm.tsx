@@ -29,12 +29,17 @@ export function PaymentForm({
   amountCents,
   onPaid,
   onCancel,
+  returnPath = '/dashboard/dues',
+  cancelLabel = 'CHOOSE A DIFFERENT PLAN',
 }: {
   clientSecret: string
   amountCents: number
   /** The intent id, for the page to have the server confirm. Never a success flag. */
   onPaid: (paymentIntentId: string) => void
   onCancel: () => void
+  /** Where a payment that leaves the site comes back to; that page syncs the intent. */
+  returnPath?: string
+  cancelLabel?: string
 }) {
   /* Read once, when this mounts. `Elements` takes its appearance at mount and
      the tree is keyed on the client secret, so a theme change mid-payment does
@@ -58,6 +63,8 @@ export function PaymentForm({
         amountCents={amountCents}
         onPaid={onPaid}
         onCancel={onCancel}
+        returnPath={returnPath}
+        cancelLabel={cancelLabel}
       />
     </Elements>
   )
@@ -72,10 +79,14 @@ function ConfirmForm({
   amountCents,
   onPaid,
   onCancel,
+  returnPath,
+  cancelLabel,
 }: {
   amountCents: number
   onPaid: (paymentIntentId: string) => void
   onCancel: () => void
+  returnPath: string
+  cancelLabel: string
 }) {
   const stripe = useStripe()
   const elements = useElements()
@@ -94,9 +105,9 @@ function ConfirmForm({
       elements,
       confirmParams: {
         // Only used by the payment methods that leave the site — a bank's
-        // 3-D Secure page, some wallets. The dues page reads the intent out of
+        // 3-D Secure page, some wallets. The page there reads the intent out of
         // the query string when it is landed back on.
-        return_url: `${window.location.origin}/dashboard/dues`,
+        return_url: `${window.location.origin}${returnPath}`,
       },
       // Keeps everything that can finish here on the page. Without it Stripe
       // redirects even for a plain card, and the member watches the whole site
@@ -158,7 +169,7 @@ function ConfirmForm({
         disabled={state.status === 'confirming'}
         className="text-faint hover:text-primary cursor-pointer font-mono text-[11px] font-medium tracking-[0.14em] transition-colors duration-200 disabled:cursor-not-allowed"
       >
-        CHOOSE A DIFFERENT PLAN
+        {cancelLabel}
       </button>
 
       <p role="status" className="text-error text-sm leading-[1.6] text-pretty">

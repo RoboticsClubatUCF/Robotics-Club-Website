@@ -48,6 +48,17 @@ import {
   lockedChange,
   unlocked,
 } from '../../printing/trainingChapters.js'
+import { roundGrams } from '../../printing/printAllowance.js'
+import {
+  OUTSTANDING_FEE,
+  checkoutDraft,
+  dollars,
+  outstandingFee,
+  quoteFor,
+  refundExcess,
+  releaseOrphanPayments,
+  releaseRequestPayments,
+} from '../../printing/printPayments.js'
 import { printSelect, withGrams } from './print.js'
 
 /**
@@ -61,6 +72,8 @@ import { printSelect, withGrams } from './print.js'
  *   PATCH  /api/print/drafts/:id            -> settings and the whole object list
  *   POST   /api/print/drafts/:id/slice      -> queue it for the slicer worker
  *   GET    /api/print/drafts/:id/preview    -> the sliced plate's layer preview
+ *   POST   /api/print/drafts/:id/quote      -> what a personal send would cost past the allowance
+ *   POST   /api/print/drafts/:id/checkout   -> a Stripe payment intent for that fee
  *   POST   /api/print/drafts/:id/submit     -> send it to the officers' queue
  *   DELETE /api/print/drafts/:id            -> discard it
  *   POST   /api/print/:id/unsubmit          -> take a waiting plate back to edit
@@ -92,6 +105,7 @@ export const printDrafts = new Hono<AuthEnv>()
 const edits = rateLimit('printDraft', 600)
 const uploads = rateLimit('printUpload', 30)
 const submissions = rateLimit('print', 5)
+const payments = rateLimit('printPay', 10)
 
 const uploadLimit = bodyLimit({
   maxSize: env.MAX_PRINT_FILE_MB * 1024 * 1024 + 64 * 1024,
@@ -443,6 +457,47 @@ async function myDraft(tx: Tx, id: string, userId: string) {
     throw notFound()
   }
   return draft
+}
+
+/**
+ * The draft's slice while it matches the plate, or a 409. SUBMIT sends only what the member last
+ * saw, and a quote is only worth giving for that.
+ */
+async function currentSlice(tx: Tx, draftId: string) {
+  const spec = await currentSpec(tx, draftId)
+  const slice = await tx.printSlice.findUnique({
+    where: { requestId: draftId },
+    select: {
+      state: true,
+      fingerprint: true,
+      estimatedGrams: true,
+      estimatedSeconds: true,
+      outputFileId: true,
+    },
+  })
+  const current =
+    spec !== null &&
+    slice?.state === SlicerJobState.READY &&
+    slice.outputFileId !== null &&
+    slice.fingerprint === fingerprintOf(spec)
+  if (!current) {
+    throw new HTTPException(409, {
+      message: 'Slice the plate again before sending it.',
+    })
+  }
+  return slice
+}
+
+/** What sending this draft as a personal print costs, against this term. */
+async function draftQuote(tx: Tx, draftId: string, userId: string) {
+  const slice = await currentSlice(tx, draftId)
+  const term = await currentTerm()
+  return quoteFor(
+    userId,
+    { termYear: term.year, termSeason: term.season },
+    roundGrams(slice.estimatedGrams ?? 0),
+    draftId,
+  )
 }
 
 /** The slicer training chapters a member has finished. */
@@ -1130,6 +1185,52 @@ printDrafts.get('/models/:id/mesh', requireAuth, async (c) => {
 })
 
 printDrafts.post(
+  '/drafts/:id/quote',
+  originGuard,
+  requireAuth,
+  requireDuesForRoute,
+  requireSlicerTraining,
+  edits,
+  validate('json', revision),
+  async (c) => {
+    const user = c.get('user')
+    const body = c.req.valid('json')
+    const quote = await prisma.$transaction(async (tx) => {
+      const draft = await myDraft(tx, c.req.param('id'), user.id)
+      if (draft.revision !== body.revision) throw stale(draft.revision)
+      return draftQuote(tx, draft.id, user.id)
+    })
+    const owed = await outstandingFee(user.id)
+    return c.json({ ...quote, owedCents: owed?.amountCents ?? 0 })
+  },
+)
+
+printDrafts.post(
+  '/drafts/:id/checkout',
+  originGuard,
+  requireAuth,
+  requireDuesForRoute,
+  requireSlicerTraining,
+  payments,
+  validate('json', revision),
+  async (c) => {
+    const user = c.get('user')
+    const body = c.req.valid('json')
+    const { draft, quote } = await prisma.$transaction(async (tx) => {
+      await lockMember(tx, user.id)
+      const mine = await myDraft(tx, c.req.param('id'), user.id)
+      if (mine.revision !== body.revision) throw stale(mine.revision)
+      const fileName = await tx.printRequest.findUniqueOrThrow({
+        where: { id: mine.id },
+        select: { fileName: true },
+      })
+      return { draft: { id: mine.id, ...fileName }, quote: await draftQuote(tx, mine.id, user.id) }
+    })
+    return c.json(await checkoutDraft(user, draft, quote))
+  },
+)
+
+printDrafts.post(
   '/drafts/:id/submit',
   originGuard,
   requireAuth,
@@ -1156,7 +1257,14 @@ printDrafts.post(
       }
     }
     const term = await currentTerm()
+    const personal = projectId === null
 
+    if (personal) {
+      const owed = await outstandingFee(user.id)
+      if (owed) throw new HTTPException(402, { message: OUTSTANDING_FEE(owed.amountCents) })
+    }
+
+    let quote: Awaited<ReturnType<typeof quoteFor>> | null = null
     const sent = await prisma.$transaction(async (tx) => {
       await lockMember(tx, user.id)
       const draft = await myDraft(tx, c.req.param('id'), user.id)
@@ -1164,26 +1272,15 @@ printDrafts.post(
       // An officer may have hidden the filament since it was sliced: the spool ran out.
       await checkChoice(tx, choiceOf(draft))
 
-      const spec = await currentSpec(tx, draft.id)
-      const slice = await tx.printSlice.findUnique({
-        where: { requestId: draft.id },
-        select: {
-          state: true,
-          fingerprint: true,
-          estimatedGrams: true,
-          estimatedSeconds: true,
-          outputFileId: true,
-        },
-      })
-      const current =
-        spec !== null &&
-        slice?.state === SlicerJobState.READY &&
-        slice.outputFileId !== null &&
-        slice.fingerprint === fingerprintOf(spec)
-      if (!current) {
-        throw new HTTPException(409, {
-          message: 'Slice the plate again before sending it.',
-        })
+      const slice = await currentSlice(tx, draft.id)
+      if (personal) {
+        quote = await draftQuote(tx, draft.id, user.id)
+        // Without Stripe keys it goes as it always did, and an officer collects.
+        if (quote.dueCents > 0 && quote.paymentsEnabled) {
+          throw new HTTPException(402, {
+            message: `This plate is ${String(quote.overGrams)} g past your allowance. Pay ${dollars(quote.dueCents)} to send it.`,
+          })
+        }
       }
       // Undo ends here, so models nothing uses go now rather than sit in the queue.
       await deleteUnusedModels(tx, draft.id)
@@ -1222,6 +1319,19 @@ printDrafts.post(
       `🖨️ New 3D print from ${user.fullName}: ${sent.fileName}${copies} (${how}${grams}), ${forWhom}. Queue: ${env.SITE_URL}/dashboard/officer/print`,
     ).catch((error: unknown) => {
       console.error('print channel notify failed', error)
+    })
+
+    // A fee paid for a print that now costs less, or nothing as a project print, goes back.
+    const settled = quote as Awaited<ReturnType<typeof quoteFor>> | null
+    const refund = personal ? (settled ? settled.paidCents - settled.feeCents : 0) : null
+    const giveBack =
+      refund === null
+        ? releaseRequestPayments(sent.id)
+        : refund > 0
+          ? refundExcess(sent.id, refund)
+          : Promise.resolve()
+    void giveBack.catch((error: unknown) => {
+      console.error('print payment refund failed', error)
     })
 
     return c.json(withGrams(sent))
@@ -1287,6 +1397,10 @@ printDrafts.delete(
     await prisma.$transaction(async (tx) => {
       const draft = await myDraft(tx, c.req.param('id'), user.id)
       await deleteRequests(tx, [draft.id])
+    })
+    // A fee paid on it is refunded now; the sweep retries if Stripe doesn't answer.
+    void releaseOrphanPayments().catch((error: unknown) => {
+      console.error('print payment release failed', error)
     })
     return c.json({ deleted: true })
   },

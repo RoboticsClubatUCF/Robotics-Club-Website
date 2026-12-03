@@ -67,6 +67,7 @@ const allowance = (
   limitGrams: 500,
   usedGrams: 0,
   remainingGrams: 500,
+  heldGrams: 0,
   term: {
     year: 2026,
     season: 'FALL',

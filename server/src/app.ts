@@ -29,6 +29,7 @@ import { printQueue } from './routes/officer/printQueue.js'
 import { openproject } from './routes/webhooks/openproject.js'
 import { print } from './routes/member/print.js'
 import { printDrafts } from './routes/member/printDrafts.js'
+import { printPayments } from './routes/member/printPayments.js'
 import { projectManage } from './routes/projects/projectManage.js'
 import { signup } from './routes/account/signup.js'
 import { slicerProfiles } from './routes/officer/slicerProfiles.js'
@@ -175,6 +176,7 @@ app.route('/api/officer/google-calendars', googleCalendar)
 app.route('/api/officer', printQueue)
 app.route('/api/officer', officer)
 // Before `print`, which only owns `/` and `/:id` underneath the same prefix.
+app.route('/api/print', printPayments)
 app.route('/api/print', printDrafts)
 app.route('/api/print', print)
 app.route('/api/equipment', equipment)

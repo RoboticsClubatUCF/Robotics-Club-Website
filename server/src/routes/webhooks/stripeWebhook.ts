@@ -5,6 +5,7 @@ import { env } from '../../core/env.js'
 import { DuesPaymentStatus } from '../../generated/prisma/enums.js'
 import { stripe } from '../../payments/stripe.js'
 import { applyPayment, receiptUrlFor } from '../member/dues.js'
+import { applyPrintIntent, recordPrintRefund } from '../../printing/printPayments.js'
 
 /**
  * Stripe telling us what happened, unprompted.
@@ -92,6 +93,12 @@ async function handle(event: Stripe.Event): Promise<void> {
       const receiptUrl =
         intent.status === 'succeeded' ? await receiptUrlFor(intent.id) : null
 
+      if (intent.metadata?.['kind'] === 'print') {
+        const print = await applyPrintIntent(intent, receiptUrl)
+        console.log(`stripe webhook: print fee ${intent.id} -> ${print?.status ?? 'unknown'}`)
+        return
+      }
+
       const result = await applyPayment({
         id: intent.id,
         status: intent.status,
@@ -119,6 +126,8 @@ async function handle(event: Stripe.Event): Promise<void> {
           : charge.payment_intent?.id
 
       if (!intentId) return
+
+      await recordPrintRefund(intentId, charge.amount_refunded, charge.refunded)
 
       const { count } = await prisma.duesPayment.updateMany({
         where: { stripePaymentIntentId: intentId },

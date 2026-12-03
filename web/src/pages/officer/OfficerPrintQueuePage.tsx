@@ -8,7 +8,7 @@ import { DuesLocked } from '../../components/dashboard/DuesLocked'
 import { OfficerOnly } from '../../components/dashboard/OfficerOnly'
 import { PrintThumbnail } from '../../components/dashboard/PrintThumbnail'
 import { isOfficer, opensPrintQueue } from '../../lib/auth/session'
-import { duesLocked } from '../../lib/dues/dues'
+import { duesLocked, formatMoney } from '../../lib/dues/dues'
 import type { DashboardContext } from '../../components/dashboard/DashboardLayout'
 import {
   FormEyebrow,
@@ -178,11 +178,15 @@ const chargedOn = (request: ApiPrintQueueItem, draft: Draft): number | null =>
   typedGrams(draft) ??
   (request.estimatedGrams === null ? null : chargedGrams(request.estimatedGrams))
 
+/** Its owner paid for the grams past their allowance when they sent it, so nobody overrides. */
+const prepaid = (request: ApiPrintQueueItem): boolean => (request.fee?.paidCents ?? 0) > 0
+
 /**
  * A personal print already past what its owner has left, before anything is printed: nothing
  * left at all, or a plate whose estimate is more than what is. Only an officer starts one.
  */
 const pastAllowance = (request: ApiPrintQueueItem): boolean =>
+  !prepaid(request) &&
   request.allowance !== null &&
   (request.allowance.remainingGrams <= 0 ||
     (request.estimatedGrams !== null &&
@@ -378,7 +382,7 @@ export function OfficerPrintQueuePage() {
      * second sentence, let alone the numbers.
      */
     const over =
-      status === 'DONE' && request.allowance && gramsUsed !== null
+      status === 'DONE' && request.allowance && gramsUsed !== null && !prepaid(request)
         ? roundGrams(gramsUsed - request.allowance.remainingGrams)
         : 0
 
@@ -597,6 +601,10 @@ function SettleDialog({
       {!done && request.allowance && (
         <p>Nothing comes off their allowance for a print that was not finished.</p>
       )}
+
+      {!done && request.fee && request.fee.paidCents > 0 && (
+        <p>The {formatMoney(request.fee.paidCents)} they paid for it is refunded.</p>
+      )}
     </ConfirmDialog>
   )
 }
@@ -736,6 +744,13 @@ function QueueRow({
             >
               {grams(request.allowance.remainingGrams)} left of{' '}
               {grams(request.allowance.limitGrams)} this semester
+            </p>
+          )}
+          {request.fee && (request.fee.paidCents > 0 || request.fee.dueCents > 0) && (
+            <p className="text-faint mt-0.5 font-mono text-[10px] font-medium tracking-[0.12em] uppercase">
+              {request.fee.paidCents > 0
+                ? `Paid ${formatMoney(request.fee.paidCents)} past the allowance`
+                : `${formatMoney(request.fee.dueCents)} fee owed`}
             </p>
           )}
         </div>

@@ -1093,7 +1093,7 @@ export const CHAPTERS: Chapter[] = [
           {
             text: 'It’s sent, and you pay for the 20 g over',
             right: true,
-            why: 'Right. Only the grams past your allowance, and only once an officer approves the print. The form warns you before you send it.',
+            why: 'Right. Only the grams past your allowance: $5 under 100 g, then $20 a kilogram. You pay before it’s sent, and get it back if an officer declines it.',
           },
           { text: 'It’s charged to a project', why: 'Only if you choose a project you’re on.' },
         ],

@@ -4,6 +4,7 @@ import { DuesLocked } from '../../components/dashboard/DuesLocked'
 import { ClaimFree } from '../../components/dashboard/ClaimFree'
 import { MembersOnly } from '../../components/dashboard/MembersOnly'
 import { ConfirmDialog } from '../../components/shared/ConfirmDialog'
+import { PrintFees } from '../../components/dashboard/PrintFees'
 import type { DashboardContext } from '../../components/dashboard/DashboardLayout'
 import { accessLock } from '../../lib/dues/dues'
 import {
@@ -194,6 +195,7 @@ function PrintRequestForm({
       <div className="grid-fluid items-start gap-5 [--col-min:32rem]">
         <div className="space-y-5">
           <Allowance allowance={allowance} />
+          <PrintFees onPaid={() => void load()} />
           <Filament drafts={drafts} reload={load} trained={trained} />
           <RequestForm projects={mine} onSent={load} />
         </div>
@@ -248,6 +250,12 @@ function Allowance({ allowance }: { allowance: ApiPrintAllowance | null }) {
           style={{ width: `${String(filled)}%` }}
         />
       </div>
+      {allowance.heldGrams > 0 && (
+        <p className="text-faint mt-2 text-[12px] leading-[1.5]">
+          Plus {grams(allowance.heldGrams)} on prints waiting. Grams past {grams(limitGrams)} are billed
+          when you send.
+        </p>
+      )}
     </FormPanel>
   )
 }

@@ -37,6 +37,16 @@ vi.mock('../../discord/printNotify.js', () => ({
   notifyPrintOwner: vi.fn(() => Promise.resolve()),
 }))
 
+/** Stripe off unless a case turns it on; nothing here may reach the real account in `.env`. */
+const cards = vi.hoisted(() => ({ on: false }))
+vi.mock('../../payments/stripe.js', () => ({
+  get stripe() {
+    return cards.on ? {} : null
+  },
+  stripeConfigured: false,
+  webhooksConfigured: false,
+}))
+
 const PREFIX = 'test-print-'
 const email = (name: string) => `${PREFIX}${name}@ucf.edu`
 
@@ -680,6 +690,24 @@ describe('going over the allowance', () => {
     const response = await patchStatus(id, { status: 'DONE', gramsUsed: 2_000 })
 
     expect(response.status).toBe(200)
+  })
+})
+
+describe('a fee billed after a print', () => {
+  it('holds the next personal print until it is paid', async () => {
+    const done = await submit()
+    await prisma.printPayment.create({
+      data: { userId: memberId, requestId: done, grams: 40, amountCents: 500, owedAfterPrint: true },
+    })
+
+    cards.on = true
+    try {
+      const refused = await upload(memberCookie, 'part.stl', asciiStl(), {})
+      expect(refused.status).toBe(402)
+      expect(await refused.json()).toMatchObject({ error: expect.stringContaining('$5.00') })
+    } finally {
+      cards.on = false
+    }
   })
 })
 

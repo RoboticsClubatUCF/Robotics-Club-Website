@@ -37,6 +37,7 @@ const allowance = (over: Partial<ApiPrintAllowance> = {}): ApiPrintAllowance => 
   limitGrams: 500,
   usedGrams: 0,
   remainingGrams: 500,
+  heldGrams: 0,
   term,
   ...over,
 })
@@ -71,6 +72,7 @@ const item = (over: Partial<ApiPrintQueueItem> = {}): ApiPrintQueueItem => ({
   user: { fullName: 'Rowan Chen', email: null, discordUsername: null },
   decidedBy: null,
   allowance: allowance(),
+  fee: null,
   sliceFile: null,
   previewVersion: null,
   can: { work: true, decline: true, override: true },

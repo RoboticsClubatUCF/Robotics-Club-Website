@@ -44,6 +44,44 @@ vi.mock('../../discord/printNotify.js', () => ({
   notifyPrintOwner: vi.fn(() => Promise.resolve()),
 }))
 
+/**
+ * A stand-in for Stripe, off unless a case turns it on: the dev `.env` holds a key that can move
+ * real money, and nothing here may reach it. Intents live in a map; a case marks one succeeded the
+ * way a card would.
+ */
+const fakeStripe = vi.hoisted(() => {
+  type Intent = { id: string; amount: number; status: string; client_secret: string; latest_charge: null }
+  const intents = new Map<string, Intent>()
+  let next = 0
+  const client = {
+    paymentIntents: {
+      create: vi.fn((params: { amount: number }) => {
+        next += 1
+        const id = `pi_test_${String(next)}`
+        const intent = { id, amount: params.amount, status: 'requires_payment_method', client_secret: `${id}_secret`, latest_charge: null }
+        intents.set(id, intent)
+        return Promise.resolve(intent)
+      }),
+      retrieve: vi.fn((id: string) => Promise.resolve(intents.get(id))),
+      cancel: vi.fn((id: string) => {
+        const intent = intents.get(id)!
+        intent.status = 'canceled'
+        return Promise.resolve(intent)
+      }),
+    },
+    refunds: { create: vi.fn(() => Promise.resolve({ id: 're_test' })) },
+  }
+  return { on: false, client, intents }
+})
+
+vi.mock('../../payments/stripe.js', () => ({
+  get stripe() {
+    return fakeStripe.on ? fakeStripe.client : null
+  },
+  stripeConfigured: false,
+  webhooksConfigured: false,
+}))
+
 const PREFIX = 'test-draft-'
 const email = (name: string) => `${PREFIX}${name}@ucf.edu`
 const PAID_UP = new Date('2035-12-31T23:59:59')
@@ -1261,6 +1299,82 @@ describe('the officer’s side', () => {
       },
     })
     expect(response.status).toBe(400)
+  })
+})
+
+describe('fees past the allowance', () => {
+  beforeEach(() => {
+    fakeStripe.on = true
+    fakeStripe.client.refunds.create.mockClear()
+  })
+  afterAll(() => {
+    fakeStripe.on = false
+  })
+
+  /** A plate sent 10 g past a fresh allowance: $5. */
+  async function overDraft() {
+    const draft = await newDraft()
+    await slice(draft)
+    await finishSlice(draft.id, env.PERSONAL_PRINT_GRAMS + 10)
+    return read(draft.id)
+  }
+
+  async function payFor(draft: Draft) {
+    const checkout = await send('POST', `/api/print/drafts/${draft.id}/checkout`, { revision: draft.revision })
+    expect(checkout.status).toBe(200)
+    const { paymentIntentId, amountCents } = (await checkout.json()) as { paymentIntentId: string; amountCents: number }
+    expect(amountCents).toBe(500)
+    fakeStripe.intents.get(paymentIntentId)!.status = 'succeeded'
+    const synced = await send('POST', '/api/print/payments/sync', { paymentIntentId })
+    expect(((await synced.json()) as { status: string }).status).toBe('PAID')
+  }
+
+  it('quotes the grams over and refuses to send until they are paid', async () => {
+    const draft = await overDraft()
+    const quote = await send('POST', `/api/print/drafts/${draft.id}/quote`, { revision: draft.revision })
+    expect(await quote.json()).toMatchObject({ overGrams: 10, feeCents: 500, dueCents: 500, paymentsEnabled: true })
+    expect((await submit(draft)).status).toBe(402)
+  })
+
+  it('counts plates already sent before charging the next', async () => {
+    const first = await newDraft()
+    await slice(first)
+    await finishSlice(first.id, env.PERSONAL_PRINT_GRAMS - 100)
+    expect((await submit(await read(first.id))).status).toBe(200)
+
+    const second = await slicedDraft()
+    const quote = await send('POST', `/api/print/drafts/${second.id}/quote`, { revision: second.revision })
+    expect(await quote.json()).toMatchObject({ committedGrams: env.PERSONAL_PRINT_GRAMS - 100, dueCents: 0 })
+  })
+
+  it('sends a paid plate, which needs no officer override', async () => {
+    const draft = await overDraft()
+    await payFor(draft)
+    expect((await submit(draft)).status).toBe(200)
+    expect((await settle(draft.id, { status: 'DONE' })).status).toBe(200)
+  })
+
+  it('refunds a paid plate the officer declines', async () => {
+    const draft = await overDraft()
+    await payFor(draft)
+    expect((await submit(draft)).status).toBe(200)
+    expect((await settle(draft.id, { status: 'REJECTED' })).status).toBe(200)
+    await vi.waitFor(async () => {
+      expect(fakeStripe.client.refunds.create).toHaveBeenCalledTimes(1)
+      expect(await prisma.printPayment.findFirst({ where: { requestId: draft.id } })).toMatchObject({
+        status: 'REFUNDED',
+        refundedCents: 500,
+      })
+    })
+  })
+
+  it('refunds a paid draft that is discarded', async () => {
+    const draft = await overDraft()
+    await payFor(draft)
+    expect((await send('DELETE', `/api/print/drafts/${draft.id}`, {})).status).toBe(200)
+    await vi.waitFor(() => {
+      expect(fakeStripe.client.refunds.create).toHaveBeenCalledTimes(1)
+    })
   })
 })
 

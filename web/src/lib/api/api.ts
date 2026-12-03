@@ -1042,8 +1042,45 @@ export type ApiPrintAllowance = {
   limitGrams: number
   usedGrams: number
   remainingGrams: number
+  /** Estimates of personal plates sent and not finished; counted before a new print is charged. */
+  heldGrams: number
   /** The term it belongs to, so a page can say when it resets. */
   term: ApiTerm
+}
+
+/** What sending a plate as a personal print costs past the allowance, from the server. */
+export type ApiPrintQuote = {
+  limitGrams: number
+  committedGrams: number
+  grams: number
+  overGrams: number
+  feeCents: number
+  paidCents: number
+  dueCents: number
+  /** False without Stripe keys: an officer collects instead. */
+  paymentsEnabled: boolean
+  /** A resin bill still unpaid, which blocks sending until it's paid on the printing page. */
+  owedCents: number
+}
+
+/** A Stripe payment intent for a print fee. */
+export type ApiPrintCheckout = {
+  clientSecret: string
+  paymentIntentId: string
+  amountCents: number
+}
+
+/** A print fee, from `GET /api/print/payments`. */
+export type ApiPrintPayment = {
+  id: string
+  status: 'DUE' | 'PAID' | 'CANCELED' | 'REFUNDED'
+  grams: number
+  amountCents: number
+  refundedCents: number
+  receiptUrl: string | null
+  paidAt: string | null
+  createdAt: string
+  request: { id: string; fileName: string } | null
 }
 
 /** The same request on the officer queue, which also names who asked. */
@@ -1060,6 +1097,8 @@ export type ApiPrintQueueItem = ApiPrintRequest & {
       those are uncapped, and a balance beside one would invite weighing it against
       a budget it doesn't come out of. */
   allowance: ApiPrintAllowance | null
+  /** Fees past the allowance on this print: paid before sending, or billed after. */
+  fee: { paidCents: number; dueCents: number } | null
   /** A sliced plate's .3mf is ready to download, or null when there isn't one. */
   sliceFile: { layers: number | null; filamentMeters: number | null } | null
   /** Goes on the picture's address. Null when the caller gets none or there's no mesh to draw. */

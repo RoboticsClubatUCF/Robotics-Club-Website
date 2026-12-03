@@ -38,6 +38,16 @@ vi.mock('../../discord/printNotify.js', () => ({
   notifyPrintOwner: vi.fn(() => Promise.resolve()),
 }))
 
+/** Stripe off unless a case turns it on; nothing here may reach the real account in `.env`. */
+const cards = vi.hoisted(() => ({ on: false }))
+vi.mock('../../payments/stripe.js', () => ({
+  get stripe() {
+    return cards.on ? {} : null
+  },
+  stripeConfigured: false,
+  webhooksConfigured: false,
+}))
+
 const PREFIX = 'test-printq-'
 const email = (name: string) => `${PREFIX}${name}@ucf.edu`
 
@@ -369,6 +379,49 @@ describe('an operator', () => {
 
     const officer = await move(id, { status: 'DONE', gramsUsed: 20, overAllowance: true }, 'officer')
     expect(officer.status).toBe(200)
+  })
+
+  it('bills a print with no estimate for its grams past the allowance when it is done', async () => {
+    cards.on = true
+    try {
+      await prisma.printRequest.create({
+        data: {
+          userId: ids.member,
+          fileName: `${PREFIX}history.stl`,
+          fileSize: 10,
+          status: PrintRequestStatus.DONE,
+          gramsUsed: env.PERSONAL_PRINT_GRAMS - 5,
+          ...term,
+        },
+      })
+      const id = await print('member')
+      expect((await move(id, { status: 'DONE', gramsUsed: 300, overAllowance: true }, 'officer')).status).toBe(200)
+
+      const fees = await app.request('/api/print/payments', { headers: { cookie: cookies.member } })
+      expect(await fees.json()).toMatchObject({
+        payments: [{ status: 'DUE', grams: 295, amountCents: 590, request: { id } }],
+      })
+      const { rows } = await queue('officer', '?all=1')
+      expect(rows.find((row) => row.id === id)).toMatchObject({ fee: { paidCents: 0, dueCents: 590 } })
+    } finally {
+      cards.on = false
+    }
+  })
+
+  it('bills nothing where the site takes no cards', async () => {
+    const id = await print('member')
+    await prisma.printRequest.create({
+      data: {
+        userId: ids.member,
+        fileName: `${PREFIX}history.stl`,
+        fileSize: 10,
+        status: PrintRequestStatus.DONE,
+        gramsUsed: env.PERSONAL_PRINT_GRAMS,
+        ...term,
+      },
+    })
+    expect((await move(id, { status: 'DONE', gramsUsed: 50, overAllowance: true }, 'officer')).status).toBe(200)
+    expect(await prisma.printPayment.count({ where: { requestId: id } })).toBe(0)
   })
 
   it('cannot start a print for somebody with nothing left; an officer can', async () => {
