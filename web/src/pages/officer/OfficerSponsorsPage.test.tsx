@@ -138,6 +138,7 @@ const desk = (over: Partial<ApiSponsorDesk> = {}): ApiSponsorDesk => ({
     { tier: 'ALUMINUM_ALLY', offer: null },
   ],
   footnotes: null,
+  contributions: [],
   ...over,
 })
 

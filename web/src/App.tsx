@@ -78,6 +78,9 @@ const OfficerSemestersPage = lazy(async () => ({
 const OfficerSponsorsPage = lazy(async () => ({
   default: (await import('./pages/officer/OfficerSponsorsPage')).OfficerSponsorsPage,
 }))
+const OfficerStatisticsPage = lazy(async () => ({
+  default: (await import('./pages/officer/OfficerStatisticsPage')).OfficerStatisticsPage,
+}))
 const OfficerSurveyPage = lazy(async () => ({
   default: (await import('./pages/officer/OfficerSurveyPage')).OfficerSurveyPage,
 }))
@@ -214,6 +217,7 @@ function App() {
                   three of `/sponsors`, which is why there's one desk and not three. */}
               <Route path="officer/sponsors" element={<OfficerSponsorsPage part="sponsors" />} />
               <Route path="officer/sponsors/tiers" element={<OfficerSponsorsPage part="tiers" />} />
+              <Route path="officer/sponsors/contributions" element={<OfficerSponsorsPage part="contributions" />} />
               <Route path="officer/projects" element={<OfficerProjectsPage part="all" />} />
               <Route path="officer/projects/new" element={<OfficerProjectsPage part="new" />} />
               <Route path="officer/projects/again" element={<OfficerProjectsPage part="again" />} />
@@ -224,6 +228,13 @@ function App() {
               <Route path="officer/print/usage" element={<OfficerPrintUsagePage />} />
               <Route path="officer/print/operators" element={<OfficerPrintOperatorsPage />} />
               <Route path="officer/equipment" element={<OfficerEquipmentPage />} />
+              <Route path="officer/statistics" element={<Navigate to="/dashboard/officer/statistics/members" replace />} />
+              <Route path="officer/statistics/members" element={<OfficerStatisticsPage part="members" />} />
+              <Route path="officer/statistics/lab" element={<OfficerStatisticsPage part="lab" />} />
+              <Route path="officer/statistics/money" element={<OfficerStatisticsPage part="money" />} />
+              <Route path="officer/statistics/printing" element={<OfficerStatisticsPage part="printing" />} />
+              <Route path="officer/statistics/borrowing" element={<OfficerStatisticsPage part="borrowing" />} />
+              <Route path="officer/statistics/activity" element={<OfficerStatisticsPage part="activity" />} />
             </Route>
             {/* Dues moved inside the dashboard. This stays because the address is out in
                 the world: it's in browser histories, and it was the Stripe `return_url`

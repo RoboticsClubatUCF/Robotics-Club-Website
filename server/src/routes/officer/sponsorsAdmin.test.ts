@@ -54,6 +54,10 @@ const clearWindows = () =>
   })
 
 const clearRows = async () => {
+  // Before the sponsors, which they restrict.
+  await prisma.sponsorContribution.deleteMany({
+    where: { sponsor: { name: { startsWith: PREFIX } } },
+  })
   await prisma.sponsor.deleteMany({ where: { name: { startsWith: PREFIX } } })
   await prisma.user.deleteMany({ where: { email: { startsWith: PREFIX } } })
 }
@@ -177,10 +181,21 @@ type WireOffer = {
   benefits: string[]
 }
 
+type WireContribution = {
+  id: string
+  sponsorId: string
+  amountCents: number
+  inKind: boolean
+  receivedOn: string
+  note: string | null
+  recordedBy: { fullName: string } | null
+}
+
 type WireDesk = {
   sponsors: WireSponsor[]
   tiers: { tier: SponsorTier; offer: WireOffer | null }[]
   footnotes: string | null
+  contributions: WireContribution[]
 }
 
 const send = (method: string, path: string, cookie: string, body?: unknown) =>
@@ -408,6 +423,75 @@ describe('the sponsor desk', () => {
     expect(gone.status).toBe(200)
 
     expect((await deskOf()).sponsors.some((row) => row.id === sponsor.id)).toBe(false)
+  })
+})
+
+describe('contributions', () => {
+  const record = (body: Record<string, unknown>, cookie = officerCookie) =>
+    send('POST', '/api/officer/sponsors/contributions', cookie, body)
+
+  it('records money against a sponsor, as a day, with who wrote it', async () => {
+    const sponsor = await addSponsor('cheque')
+
+    const response = await record({
+      sponsorId: sponsor.id,
+      amountCents: 250_000,
+      receivedOn: '2026-09-14',
+      note: 'Fall cheque',
+    })
+    expect(response.status).toBe(201)
+
+    const saved = (await response.json()) as WireContribution
+    expect(saved.receivedOn).toBe('2026-09-14')
+    expect(saved.inKind).toBe(false)
+    expect(saved.recordedBy?.fullName).toBe('Sponsor Officer')
+
+    const listed = (await deskOf()).contributions.find((row) => row.id === saved.id)
+    expect(listed?.amountCents).toBe(250_000)
+    expect(listed?.sponsorId).toBe(sponsor.id)
+  })
+
+  it('never shows on the public sponsor list', async () => {
+    const sponsor = await addSponsor('quiet')
+    await record({ sponsorId: sponsor.id, amountCents: 100, receivedOn: '2026-09-14' })
+
+    const row = (await publicSponsors()).find((one) => one.id === sponsor.id)
+    expect(row).toBeDefined()
+    expect(JSON.stringify(row)).not.toContain('amountCents')
+  })
+
+  it('refuses a member, a future date, a zero and a sponsor that does not exist', async () => {
+    const sponsor = await addSponsor('refused')
+    const body = { sponsorId: sponsor.id, amountCents: 500, receivedOn: '2026-09-14' }
+
+    expect((await record(body, memberCookie)).status).toBe(403)
+    expect((await record({ ...body, receivedOn: '2099-01-01' })).status).toBe(400)
+    expect((await record({ ...body, amountCents: 0 })).status).toBe(400)
+    expect((await record({ ...body, receivedOn: '14/09/2026' })).status).toBe(400)
+    expect((await record({ ...body, sponsorId: 'nobody' })).status).toBe(404)
+  })
+
+  it('deletes a mistaken entry', async () => {
+    const sponsor = await addSponsor('typo')
+    const saved = (await (
+      await record({ sponsorId: sponsor.id, amountCents: 999, receivedOn: '2026-09-14' })
+    ).json()) as WireContribution
+
+    const gone = await send('DELETE', `/api/officer/sponsors/contributions/${saved.id}`, officerCookie)
+    expect(gone.status).toBe(200)
+    expect((await deskOf()).contributions.some((row) => row.id === saved.id)).toBe(false)
+
+    const again = await send('DELETE', `/api/officer/sponsors/contributions/${saved.id}`, officerCookie)
+    expect(again.status).toBe(404)
+  })
+
+  it('will not delete a sponsor with money recorded, and says to hide it', async () => {
+    const sponsor = await addSponsor('history')
+    await record({ sponsorId: sponsor.id, amountCents: 500, inKind: true, receivedOn: '2026-09-14' })
+
+    const response = await send('DELETE', `/api/officer/sponsors/${sponsor.id}`, officerCookie)
+    expect(response.status).toBe(409)
+    expect(await response.text()).toContain('Hide it instead')
   })
 })
 

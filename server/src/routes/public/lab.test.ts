@@ -18,7 +18,7 @@ import {
   renameChannel,
 } from '../../discord/discord.js'
 import { env } from '../../core/env.js'
-import { UserRole } from '../../generated/prisma/enums.js'
+import { LabCloseReason, UserRole } from '../../generated/prisma/enums.js'
 import {
   BUILDING_CLOSES_AT,
   BUILDING_HOURS_SENTENCE,
@@ -151,6 +151,24 @@ async function cookieFor(userId: string): Promise<string> {
 /** The club's own row, borrowed for the length of this file. */
 const savedRow = await prisma.labStatus.findUnique({ where: { id: 'current' } })
 
+/**
+ * `lab_sessions` is written beside every flip. This suite's sessions are all dated 2035 by the
+ * pinned clock, so they're found by date; a real session that was running when the suite
+ * started may get closed by a case, so it's reopened before each case and after the file.
+ */
+const SUITE_SESSIONS = { openedAt: { gte: new Date('2035-01-01T00:00:00Z') } }
+const realRunning = await prisma.labSession.findMany({
+  where: { closedAt: null },
+  select: { id: true },
+})
+const resetSessions = async () => {
+  await prisma.labSession.deleteMany({ where: SUITE_SESSIONS })
+  await prisma.labSession.updateMany({
+    where: { id: { in: realRunning.map(({ id }) => id) } },
+    data: { closedAt: null, closedById: null, closeReason: null },
+  })
+}
+
 let officerCookie: string
 let memberCookie: string
 let officerId: string
@@ -172,6 +190,7 @@ beforeEach(async () => {
   await prisma.labStatus.deleteMany({ where: { id: 'current' } })
 
   stub.buttonsLive = true
+  await resetSessions()
 
   posted.mockReset()
   edited.mockReset()
@@ -224,6 +243,7 @@ afterEach(() => {
 
 afterAll(async () => {
   await clearRows()
+  await resetSessions()
 
   // Hand the club's lab status back exactly as it was found. A suite that left the sign
   // reading OPEN would be a suite that sent somebody to the building.
@@ -967,6 +987,62 @@ describe('the sweep retries what did not land', () => {
 
     expect(posted).not.toHaveBeenCalled()
     expect(renamed).not.toHaveBeenCalled()
+  })
+})
+
+describe('the session log', () => {
+  const sessions = () =>
+    prisma.labSession.findMany({ where: SUITE_SESSIONS, orderBy: { openedAt: 'asc' } })
+
+  it('records an opening and a close by the officers who pressed', async () => {
+    await flip(true, officerCookie)
+    vi.setSystemTime(new Date(DAYTIME.getTime() + 90 * 60_000))
+    await flip(false, officerCookie)
+
+    const [only, ...rest] = await sessions()
+    expect(rest).toEqual([])
+    expect(only?.openedAt).toEqual(DAYTIME)
+    expect(only?.openedById).toBe(officerId)
+    expect(only?.closedAt).toEqual(new Date(DAYTIME.getTime() + 90 * 60_000))
+    expect(only?.closedById).toBe(officerId)
+    expect(only?.closeReason).toBe(LabCloseReason.OFFICER)
+  })
+
+  it('writes nothing for a flip that did not happen', async () => {
+    renamed.mockResolvedValue({ status: 'throttled', retryAfterMs: 60_000 })
+    await flip(true, officerCookie)
+
+    expect(await sessions()).toEqual([])
+  })
+
+  it('ends the session as the curfew when the sweep locks up', async () => {
+    await flip(true, officerCookie)
+    vi.setSystemTime(NIGHT)
+    await sweepLabStatus()
+    await pendingLabPush()
+
+    const [only] = await sessions()
+    expect(only?.closedAt).toEqual(NIGHT)
+    expect(only?.closedById).toBeNull()
+    expect(only?.closeReason).toBe(LabCloseReason.CURFEW)
+  })
+
+  it('opens and closes with the sign when Discord is edited by hand', async () => {
+    await flip(false, officerCookie)
+
+    listed.mockResolvedValue({ status: 'found', messages: [sign('msg-1', true)] })
+    named.mockResolvedValue({ status: 'found', name: LAB_CHANNEL_NAME.open })
+    await reconcileLabStatus()
+
+    vi.setSystemTime(new Date(DAYTIME.getTime() + 30 * 60_000))
+    listed.mockResolvedValue({ status: 'found', messages: [sign('msg-1', false)] })
+    named.mockResolvedValue({ status: 'found', name: LAB_CHANNEL_NAME.closed })
+    await reconcileLabStatus()
+
+    const [only, ...rest] = await sessions()
+    expect(rest).toEqual([])
+    expect(only?.openedById).toBeNull()
+    expect(only?.closeReason).toBe(LabCloseReason.DISCORD)
   })
 })
 

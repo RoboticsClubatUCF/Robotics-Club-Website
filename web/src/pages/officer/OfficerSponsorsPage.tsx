@@ -9,6 +9,7 @@ import { useSectionStatus } from '../../lib/useSectionStatus'
 import { SubNav } from '../../components/dashboard/SubNav'
 import { SubPage } from '../../components/dashboard/SubPage'
 import { SPONSORS_PAGES } from '../../lib/dashboard/subPages'
+import { SponsorContributions } from '../../components/sponsors/SponsorContributions'
 import { ConfirmDialog } from '../../components/shared/ConfirmDialog'
 import { InfoTip } from '../../components/shared/InfoTip'
 import {
@@ -59,11 +60,12 @@ import { imageSrc, isStoredUpload } from '../../lib/media/storedFiles'
  * that has run out is a fact about a year, not a reason to erase the club's record of who
  * paid for the rover — so HIDE is the ordinary way off the list and the cross is for a typo.
  */
-type Part = 'sponsors' | 'tiers'
+type Part = 'sponsors' | 'tiers' | 'contributions'
 
 const EYEBROW: Record<Part, string> = {
   sponsors: '/ MANAGE · SPONSORS · LIST',
   tiers: '/ MANAGE · SPONSORS · TIERS',
+  contributions: '/ MANAGE · SPONSORS · CONTRIBUTIONS',
 }
 
 export function OfficerSponsorsPage({ part }: { part: Part }) {
@@ -184,6 +186,15 @@ function Desk({ part }: { part: Part }) {
         </div>
       </SubPage>
 
+      <SubPage shown={part === 'contributions'}>
+        <SponsorContributions
+          sponsors={desk.sponsors}
+          contributions={desk.contributions}
+          onChange={(contributions) => {
+            setDesk({ ...desk, contributions })
+          }}
+        />
+      </SubPage>
     </>
   )
 }

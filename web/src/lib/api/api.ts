@@ -1433,10 +1433,111 @@ export type ApiSponsorship = {
  * many levels there are comes from the server, so a fifth tier in the schema draws
  * a fifth row with nothing edited here.
  */
+/** Money or goods a sponsor gave, as the sponsors desk records it. Officer-only. */
+export type ApiSponsorContribution = {
+  id: string
+  sponsorId: string
+  amountCents: number
+  inKind: boolean
+  /** A calendar day, `YYYY-MM-DD`. */
+  receivedOn: string
+  note: string | null
+  createdAt: string
+  recordedBy: { fullName: string } | null
+}
+
 export type ApiSponsorDesk = {
   sponsors: ApiManagedSponsor[]
   tiers: { tier: SponsorTier; offer: ApiTierOffer | null }[]
   footnotes: string | null
+  contributions: ApiSponsorContribution[]
+}
+
+/** One semester's window on the statistics desk: from the end of the term before. */
+export type ApiStatsTerm = {
+  year: number
+  season: ApiTerm['season']
+  from: string
+  to: string
+}
+
+/**
+ * `GET /api/officer/statistics`. Every `terms` array lines up with the top-level `terms`,
+ * oldest first, the last being the semester we're in. Money is in cents.
+ */
+export type ApiStatistics = {
+  generatedAt: string
+  terms: ApiStatsTerm[]
+  members: {
+    now: { inGoodStanding: number; accounts: number }
+    /** The dues figures are null for summer, which isn't charged for. */
+    terms: {
+      signups: number
+      members: number | null
+      paid: number | null
+      granted: number | null
+      returning: number | null
+      new: number | null
+    }[]
+  }
+  lab: {
+    /** When the log began; null until the lab first opens after it shipped. */
+    since: string | null
+    open: boolean
+    allTimeHours: number
+    terms: {
+      hours: number
+      sessions: number
+      days: number
+      averageHours: number | null
+      closedByCurfew: number
+    }[]
+  }
+  money: {
+    allTime: ApiMoneyTerm
+    terms: ApiMoneyTerm[]
+    sponsors: { name: string; cash: number; inKind: number }[]
+  }
+  printing: {
+    terms: {
+      submitted: number
+      members: number
+      done: number
+      rejected: number
+      grams: number
+      printHours: number
+      medianTurnaroundHours: number | null
+      trained: number
+    }[]
+  }
+  equipment: {
+    overdueNow: number
+    mostBorrowed: { name: string; loans: number }[]
+    terms: {
+      requested: number
+      checkedOut: number
+      borrowers: number
+      returned: number
+      returnedLate: number
+    }[]
+  }
+  activity: {
+    terms: {
+      projects: number
+      projectSeats: number
+      clubEvents: number
+      projectEvents: number
+      contactMessages: number
+    }[]
+  }
+}
+
+export type ApiMoneyTerm = {
+  dues: number
+  printCredit: number
+  sponsorCash: number
+  sponsorInKind: number
+  total: number
 }
 
 /** Built-in position keys and custom seats. */

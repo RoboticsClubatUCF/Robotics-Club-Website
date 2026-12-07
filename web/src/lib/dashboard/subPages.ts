@@ -45,6 +45,20 @@ export const FRONT_PAGE_PAGES: readonly SubPage[] = [
 export const SPONSORS_PAGES: readonly SubPage[] = [
   { label: 'LIST', to: '/dashboard/officer/sponsors' },
   { label: 'TIERS', to: '/dashboard/officer/sponsors/tiers' },
+  { label: 'CONTRIBUTIONS', to: '/dashboard/officer/sponsors/contributions' },
+]
+
+/**
+ * Every statistics tab has its own address, the first included; the section's bare address
+ * redirects to it.
+ */
+export const STATISTICS_PAGES: readonly SubPage[] = [
+  { label: 'MEMBERSHIP', to: '/dashboard/officer/statistics/members' },
+  { label: 'LAB HOURS', to: '/dashboard/officer/statistics/lab' },
+  { label: 'MONEY', to: '/dashboard/officer/statistics/money' },
+  { label: 'PRINTING', to: '/dashboard/officer/statistics/printing' },
+  { label: 'BORROWING', to: '/dashboard/officer/statistics/borrowing' },
+  { label: 'ACTIVITY', to: '/dashboard/officer/statistics/activity' },
 ]
 
 export const PROJECTS_DESK_PAGES: readonly SubPage[] = [

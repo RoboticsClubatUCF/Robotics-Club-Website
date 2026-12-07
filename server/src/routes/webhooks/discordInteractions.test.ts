@@ -78,6 +78,24 @@ const NIGHT = new Date('2035-06-16T03:00:00Z')
 /** The club's own row, borrowed for the length of this file. */
 const savedRow = await prisma.labStatus.findUnique({ where: { id: 'current' } })
 
+/**
+ * `lab_sessions` is written beside every flip. This suite's sessions are all dated 2035 by the
+ * pinned clock, so they're found by date; a real session that was running when the suite
+ * started may get closed by a case, so it's reopened before each case and after the file.
+ */
+const SUITE_SESSIONS = { openedAt: { gte: new Date('2035-01-01T00:00:00Z') } }
+const realRunning = await prisma.labSession.findMany({
+  where: { closedAt: null },
+  select: { id: true },
+})
+const resetSessions = async () => {
+  await prisma.labSession.deleteMany({ where: SUITE_SESSIONS })
+  await prisma.labSession.updateMany({
+    where: { id: { in: realRunning.map(({ id }) => id) } },
+    data: { closedAt: null, closedById: null, closeReason: null },
+  })
+}
+
 const clearRows = () =>
   prisma.user.deleteMany({ where: { email: { startsWith: PREFIX } } })
 
@@ -93,6 +111,7 @@ beforeEach(async () => {
 
   await clearRows()
   await prisma.labStatus.deleteMany({ where: { id: 'current' } })
+  await resetSessions()
 
   verified.mockReset()
   followedUp.mockReset()
@@ -136,6 +155,7 @@ afterEach(() => {
 
 afterAll(async () => {
   await clearRows()
+  await resetSessions()
 
   if (savedRow) {
     const { id: _id, updatedAt: _updatedAt, ...saved } = savedRow
