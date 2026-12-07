@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { centsFromDollars, dollars, rowsToShow, yearBefore } from './statistics'
 
 describe('statistics helpers', () => {
-  it('drops leading empty semesters but always keeps the current one', () => {
-    expect(rowsToShow([0, 0, 3, 0, 5], (n) => n === 0)).toEqual([4, 3, 2])
-    expect(rowsToShow([0, 0, 0], (n) => n === 0)).toEqual([2])
+  it('drops leading empty semesters but always keeps the last year', () => {
+    expect(rowsToShow([0, 3, 0, 0, 0, 0, 5], (n) => n === 0)).toEqual([6, 5, 4, 3, 2, 1])
+    expect(rowsToShow([0, 0, 0, 0, 0, 0], (n) => n === 0)).toEqual([5, 4, 3, 2])
+    expect(rowsToShow([0, 0], (n) => n === 0)).toEqual([1, 0])
   })
 
   it('looks back three terms for the same semester a year earlier', () => {

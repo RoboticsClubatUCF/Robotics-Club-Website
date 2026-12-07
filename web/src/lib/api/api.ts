@@ -1425,14 +1425,6 @@ export type ApiSponsorship = {
   footnotes: string | null
 }
 
-/**
- * Everything the sponsor desk draws, in one read.
- *
- * `tiers` carries one entry per level whether or not anybody has written it — an
- * unpublished tier is exactly the row an officer needs in order to publish it. How
- * many levels there are comes from the server, so a fifth tier in the schema draws
- * a fifth row with nothing edited here.
- */
 /** Money or goods a sponsor gave, as the sponsors desk records it. Officer-only. */
 export type ApiSponsorContribution = {
   id: string
@@ -1446,6 +1438,14 @@ export type ApiSponsorContribution = {
   recordedBy: { fullName: string } | null
 }
 
+/**
+ * Everything the sponsor desk draws, in one read.
+ *
+ * `tiers` carries one entry per level whether or not anybody has written it — an
+ * unpublished tier is exactly the row an officer needs in order to publish it. How
+ * many levels there are comes from the server, so a fifth tier in the schema draws
+ * a fifth row with nothing edited here.
+ */
 export type ApiSponsorDesk = {
   sponsors: ApiManagedSponsor[]
   tiers: { tier: SponsorTier; offer: ApiTierOffer | null }[]
@@ -1469,8 +1469,10 @@ export type ApiStatistics = {
   generatedAt: string
   terms: ApiStatsTerm[]
   members: {
+    /** The first dues payment, or null if there are none. */
+    since: string | null
     now: { inGoodStanding: number; accounts: number }
-    /** The dues figures are null for summer, which isn't charged for. */
+    /** Dues figures are null for summer, which isn't charged for, and before `since`. */
     terms: {
       signups: number
       members: number | null
@@ -1485,18 +1487,20 @@ export type ApiStatistics = {
     since: string | null
     open: boolean
     allTimeHours: number
+    /** All null for a semester that ended before `since`. */
     terms: {
-      hours: number
-      sessions: number
-      days: number
+      hours: number | null
+      sessions: number | null
+      days: number | null
       averageHours: number | null
-      closedByCurfew: number
+      closedByCurfew: number | null
     }[]
   }
   money: {
-    allTime: ApiMoneyTerm
+    allTime: ApiMoneyTotals
+    /** A source is null for a semester that ended before its first record. */
     terms: ApiMoneyTerm[]
-    sponsors: { name: string; cash: number; inKind: number }[]
+    sponsors: { id: string; name: string; cash: number; inKind: number }[]
   }
   printing: {
     terms: {
@@ -1505,14 +1509,15 @@ export type ApiStatistics = {
       done: number
       rejected: number
       grams: number
-      printHours: number
+      /** Null when none of the finished prints carried a slicer estimate. */
+      printHours: number | null
       medianTurnaroundHours: number | null
       trained: number
     }[]
   }
   equipment: {
     overdueNow: number
-    mostBorrowed: { name: string; loans: number }[]
+    mostBorrowed: { id: string; name: string; loans: number }[]
     terms: {
       requested: number
       checkedOut: number
@@ -1532,13 +1537,15 @@ export type ApiStatistics = {
   }
 }
 
-export type ApiMoneyTerm = {
+export type ApiMoneyTotals = {
   dues: number
   printCredit: number
   sponsorCash: number
   sponsorInKind: number
   total: number
 }
+
+export type ApiMoneyTerm = { [K in keyof ApiMoneyTotals]: number | null }
 
 /** Built-in position keys and custom seats. */
 export type OfficerPosition =

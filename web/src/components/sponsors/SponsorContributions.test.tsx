@@ -46,9 +46,9 @@ describe('sponsor contributions', () => {
         onChange={vi.fn()}
       />,
     )
-    const rows = screen.getAllByRole('row').slice(1)
+    const rows = screen.getAllByRole('listitem')
     expect(within(rows[0]!).getByText('$2,500')).toBeInTheDocument()
-    expect(within(rows[0]!).getByText('Recorded by Officer Test')).toBeInTheDocument()
+    expect(within(rows[0]!).getByText(/Recorded by Officer Test/)).toBeInTheDocument()
     expect(within(rows[1]!).getByText('in kind')).toBeInTheDocument()
   })
 
@@ -58,8 +58,14 @@ describe('sponsor contributions', () => {
     expect(add).toBeDisabled()
 
     fireEvent.change(screen.getByLabelText('SPONSOR'), { target: { value: 's1' } })
-    fireEvent.change(screen.getByLabelText('AMOUNT ($)'), { target: { value: 'lots' } })
-    expect(screen.getByText(/enter an amount in dollars/i)).toBeInTheDocument()
+    const amount = screen.getByLabelText('AMOUNT ($)')
+    fireEvent.change(amount, { target: { value: '250.' } })
+    // Not called wrong while still typing.
+    expect(screen.queryByText(/enter dollars/i)).toBeNull()
+    fireEvent.change(amount, { target: { value: 'lots' } })
+    fireEvent.blur(amount)
+    expect(screen.getByText(/enter dollars/i)).toBeInTheDocument()
+    expect(amount).toHaveAccessibleDescription(/enter dollars/i)
     expect(add).toBeDisabled()
 
     fireEvent.change(screen.getByLabelText('AMOUNT ($)'), { target: { value: '$1,250.50' } })
@@ -75,7 +81,7 @@ describe('sponsor contributions', () => {
     fireEvent.change(screen.getByLabelText('SPONSOR'), { target: { value: 's1' } })
     fireEvent.change(screen.getByLabelText('AMOUNT ($)'), { target: { value: '1250.50' } })
     fireEvent.change(screen.getByLabelText('RECEIVED'), { target: { value: '2026-09-14' } })
-    fireEvent.click(screen.getByRole('checkbox', { name: /in kind/i }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'In kind' }))
     fireEvent.click(screen.getByRole('button', { name: 'Add the contribution' }))
 
     await waitFor(() => {

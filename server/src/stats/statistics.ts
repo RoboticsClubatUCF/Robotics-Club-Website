@@ -17,6 +17,10 @@ import { PAID_SEASONS, currentTerm, getTerm, termBefore } from '../membership/se
  * rows is small, and the one rule every figure shares (which semester a date belongs to) lives
  * in `bucket` instead of being repeated in a dozen `CASE` expressions.
  *
+ * A semester that ended before a figure's records begin answers null, never 0. Online dues, the
+ * lab log and contributions all started partway through the history, and a zero there would be
+ * read as a real one.
+ *
  * A semester runs from the moment the one before it ends, so a break counts towards the term it
  * leads into, the way `currentTerm` and the print allowance count it, and nothing falls between.
  */
@@ -82,6 +86,12 @@ const median = (values: number[]) => {
 
 const round1 = (n: number) => Math.round(n * 10) / 10
 
+/** Whether a semester ended before records of something began. No records at all is all unknown. */
+const before = (w: Window, since: Date | null) => since === null || w.to < since
+
+const earliest = (dates: (Date | null)[]) =>
+  dates.reduce<Date | null>((min, d) => (d && (!min || d < min) ? d : min), null)
+
 // ------------------------------------------------------------------ members
 
 /**
@@ -102,6 +112,8 @@ async function members(windows: Window[], now: Date) {
         termSeason: true,
         coversThrough: true,
         amountCents: true,
+        paidAt: true,
+        createdAt: true,
       },
     }),
     prisma.user.count({ where: { duesPaidThrough: { gte: now } } }),
@@ -123,19 +135,22 @@ async function members(windows: Window[], now: Date) {
 
   const covered = windows.map(coveredBy)
   const paidSeason = (w: Window) => (PAID_SEASONS as readonly Season[]).includes(w.season)
+  const duesSince = earliest(payments.map((p) => p.paidAt ?? p.createdAt))
+  const known = (w: Window) => paidSeason(w) && !before(w, duesSince)
 
   const rows = windows.map((w, i) => {
     const signedUp = signups.filter((u) => bucket([w], u.createdAt) === 0).length
-    if (!paidSeason(w)) {
+    if (!known(w)) {
       return { signups: signedUp, members: null, paid: null, granted: null, returning: null, new: null }
     }
     const { paid, granted } = covered[i]!
     const all = new Set([...paid, ...granted])
-    // The paid semester before this one, skipping summer.
+    // The paid semester before this one, skipping summer. Unknown makes new and returning unknown.
     let j = i - 1
     while (j >= 0 && !paidSeason(windows[j]!)) j--
-    const before = j >= 0 ? new Set([...covered[j]!.paid, ...covered[j]!.granted]) : null
-    const returning = before ? [...all].filter((id) => before.has(id)).length : null
+    const prior =
+      j >= 0 && known(windows[j]!) ? new Set([...covered[j]!.paid, ...covered[j]!.granted]) : null
+    const returning = prior ? [...all].filter((id) => prior.has(id)).length : null
     return {
       signups: signedUp,
       members: all.size,
@@ -146,7 +161,7 @@ async function members(windows: Window[], now: Date) {
     }
   })
 
-  return { now: { inGoodStanding: standing, accounts }, terms: rows }
+  return { since: duesSince, now: { inGoodStanding: standing, accounts }, terms: rows }
 }
 
 // ---------------------------------------------------------------------- lab
@@ -167,7 +182,12 @@ async function lab(windows: Window[], now: Date) {
     0,
   )
 
+  const since = first?.openedAt ?? null
+
   const terms = windows.map((w) => {
+    if (before(w, since)) {
+      return { hours: null, sessions: null, days: null, averageHours: null, closedByCurfew: null }
+    }
     let hours = 0
     let opened = 0
     let curfew = 0
@@ -192,7 +212,7 @@ async function lab(windows: Window[], now: Date) {
   })
 
   return {
-    since: first?.openedAt ?? null,
+    since,
     open: sessions.some((s) => s.closedAt === null),
     allTimeHours: round1(allHours),
     terms,
@@ -226,34 +246,51 @@ async function money(windows: Window[]) {
     }),
   ])
 
-  const terms = windows.map(() => ({
-    dues: 0,
-    printCredit: 0,
-    sponsorCash: 0,
-    sponsorInKind: 0,
-    total: 0,
+  type Field = 'dues' | 'printCredit' | 'sponsorCash' | 'sponsorInKind'
+  type Sums = Record<Field, number | null> & { total: number | null }
+
+  const receivedAt = (c: (typeof contributions)[number]) =>
+    // Noon UTC is the same calendar day in Orlando, so a contribution lands in its day's term.
+    new Date(c.receivedOn.getTime() + 12 * 3_600_000)
+
+  const since: Record<Field, Date | null> = {
+    dues: earliest(dues.map((d) => d.paidAt ?? d.createdAt)),
+    printCredit: earliest(credit.map((c) => c.settledAt)),
+    sponsorCash: earliest(contributions.filter((c) => !c.inKind).map(receivedAt)),
+    sponsorInKind: earliest(contributions.filter((c) => c.inKind).map(receivedAt)),
+  }
+
+  const terms: Sums[] = windows.map((w) => ({
+    dues: before(w, since.dues) ? null : 0,
+    printCredit: before(w, since.printCredit) ? null : 0,
+    sponsorCash: before(w, since.sponsorCash) ? null : 0,
+    sponsorInKind: before(w, since.sponsorInKind) ? null : 0,
+    total: null,
   }))
   const allTime = { dues: 0, printCredit: 0, sponsorCash: 0, sponsorInKind: 0, total: 0 }
 
-  const add = (field: 'dues' | 'printCredit' | 'sponsorCash' | 'sponsorInKind', at: Date | null, cents: number) => {
+  const add = (field: Field, at: Date | null, cents: number) => {
     allTime[field] += cents
     const i = bucket(windows, at)
-    if (i >= 0) terms[i]![field] += cents
+    if (i >= 0) terms[i]![field] = (terms[i]![field] ?? 0) + cents
   }
 
   for (const d of dues) add('dues', d.paidAt ?? d.createdAt, d.amountCents)
   for (const c of credit) add('printCredit', c.settledAt, c.amountCents - c.refundedCents)
-  // Noon UTC is the same calendar day in Orlando, so a contribution lands in its day's term.
   for (const c of contributions) {
-    const at = new Date(c.receivedOn.getTime() + 12 * 3_600_000)
-    add(c.inKind ? 'sponsorInKind' : 'sponsorCash', at, c.amountCents)
+    add(c.inKind ? 'sponsorInKind' : 'sponsorCash', receivedAt(c), c.amountCents)
   }
 
-  for (const t of [...terms, allTime]) t.total = t.dues + t.printCredit + t.sponsorCash
+  // The known sources added up; unknown only when none of them had begun.
+  for (const t of terms) {
+    const cash = [t.dues, t.printCredit, t.sponsorCash].filter((v) => v !== null)
+    t.total = cash.length ? cash.reduce((a, b) => a + b, 0) : null
+  }
+  allTime.total = allTime.dues + allTime.printCredit + allTime.sponsorCash
 
-  const bySponsor = new Map<string, { name: string; cash: number; inKind: number }>()
+  const bySponsor = new Map<string, { id: string; name: string; cash: number; inKind: number }>()
   for (const c of contributions) {
-    const row = bySponsor.get(c.sponsor.id) ?? { name: c.sponsor.name, cash: 0, inKind: 0 }
+    const row = bySponsor.get(c.sponsor.id) ?? { id: c.sponsor.id, name: c.sponsor.name, cash: 0, inKind: 0 }
     if (c.inKind) row.inKind += c.amountCents
     else row.cash += c.amountCents
     bySponsor.set(c.sponsor.id, row)
@@ -313,7 +350,10 @@ async function printing(windows: Window[]) {
       done: done.length,
       rejected: rejected.length,
       grams: Math.round(done.reduce((sum, p) => sum + (p.gramsUsed?.toNumber() ?? 0), 0)),
-      printHours: round1(done.reduce((sum, p) => sum + (p.estimatedSeconds ?? 0), 0) / 3600),
+      // Only sliced prints carry an estimate, so none of them means unknown rather than 0.
+      printHours: done.some((p) => p.estimatedSeconds !== null)
+        ? round1(done.reduce((sum, p) => sum + (p.estimatedSeconds ?? 0), 0) / 3600)
+        : null,
       medianTurnaroundHours: middle === null ? null : round1(middle),
       trained: trained.filter((u) => bucket([w], u.slicerTrainedAt) === 0).length,
     }
@@ -374,7 +414,11 @@ async function equipment(windows: Window[], now: Date) {
 
   return {
     overdueNow: overdue,
-    mostBorrowed: top.map((t) => ({ name: names.get(t.equipmentId) ?? '—', loans: t._count._all })),
+    mostBorrowed: top.map((t) => ({
+      id: t.equipmentId,
+      name: names.get(t.equipmentId) ?? '—',
+      loans: t._count._all,
+    })),
     terms,
   }
 }

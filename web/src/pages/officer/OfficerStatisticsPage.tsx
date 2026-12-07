@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useOutletContext } from 'react-router'
 import type { DashboardContext } from '../../components/dashboard/DashboardLayout'
 import { DuesLocked } from '../../components/dashboard/DuesLocked'
@@ -12,7 +13,7 @@ import {
   MoneyTab,
   PrintingTab,
 } from '../../components/statistics/StatisticsTabs'
-import { FormEyebrow, FormHeading } from '../../components/shared/formChrome'
+import { FormEyebrow, FormHeading, secondaryClass } from '../../components/shared/formChrome'
 import type { ApiStatistics } from '../../lib/api/api'
 import { useApi } from '../../lib/api/useApi'
 import { isOfficer } from '../../lib/auth/session'
@@ -47,25 +48,46 @@ export function OfficerStatisticsPage({ part }: { part: Part }) {
 }
 
 function Statistics({ part }: { part: Part }) {
-  const stats = useApi<ApiStatistics>('/officer/statistics')
+  // Bumped by TRY AGAIN, which remounts the read.
+  const [attempt, setAttempt] = useState(0)
 
   return (
     <>
       <FormEyebrow>{eyebrow(part)}</FormEyebrow>
       <FormHeading>How the club is doing.</FormHeading>
       <SubNav label="Statistics pages" pages={STATISTICS_PAGES} />
+      <Desk
+        key={attempt}
+        part={part}
+        onRetry={() => {
+          setAttempt((n) => n + 1)
+        }}
+      />
+    </>
+  )
+}
 
+function Desk({ part, onRetry }: { part: Part; onRetry: () => void }) {
+  const stats = useApi<ApiStatistics>('/officer/statistics')
+
+  return (
+    <>
       {stats.status === 'loading' && (
-        <div aria-busy="true" aria-label="Loading statistics">
+        <div role="status" aria-busy="true" aria-label="Loading statistics">
           <div className="skeleton mb-8 h-28 w-full" />
           <div className="skeleton h-64 w-full" />
         </div>
       )}
 
       {stats.status === 'error' && (
-        <p className="border-rule bg-base-200 text-dim border p-5 text-[13px]">
-          {stats.code === 0 ? "Couldn't reach the server." : "Couldn't load the statistics."}
-        </p>
+        <div role="alert" className="border-rule bg-base-200 border p-5">
+          <p className="text-dim mb-4 text-[13px]">
+            {stats.code === 0 ? "Couldn't reach the server." : "Couldn't load the statistics."}
+          </p>
+          <button type="button" onClick={onRetry} className={secondaryClass}>
+            TRY AGAIN
+          </button>
+        </div>
       )}
 
       {stats.status === 'ready' && (

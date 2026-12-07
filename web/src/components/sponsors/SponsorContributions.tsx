@@ -14,8 +14,8 @@ const panelLabel = 'text-faint font-mono text-[10px] font-medium tracking-[0.16e
 const button =
   'btn btn-outline h-auto min-h-0 border-base-content/28 px-4 py-2 text-[11px] font-semibold tracking-[0.08em] text-base-content hover:border-base-content hover:bg-base-content/6 hover:text-base-content disabled:opacity-40 max-wide:min-h-11'
 
-const rowAction =
-  'text-faint hover:text-error cursor-pointer px-2 font-mono text-[10px] font-medium tracking-[0.14em] transition-colors duration-200 disabled:opacity-50 max-wide:min-h-11'
+const removeButton =
+  'text-faint hover:text-error grid min-h-8 min-w-8 cursor-pointer place-items-center font-mono text-[12px] transition-colors duration-200 disabled:opacity-50 focus-visible:outline-primary focus-visible:outline-2 focus-visible:outline-offset-2 max-wide:min-h-11 max-wide:min-w-11'
 
 /**
  * Money and goods received from sponsors, which the statistics desk totals. Entries are
@@ -35,6 +35,8 @@ export function SponsorContributions({
   const { message, busy, run } = useSectionStatus()
   const [sponsorId, setSponsorId] = useState('')
   const [amount, setAmount] = useState('')
+  // Checked on blur, so "250." on the way to "250.50" isn't called wrong mid-word.
+  const [amountTouched, setAmountTouched] = useState(false)
   const [receivedOn, setReceivedOn] = useState(today)
   const [inKind, setInKind] = useState(false)
   const [note, setNote] = useState('')
@@ -42,7 +44,7 @@ export function SponsorContributions({
 
   const names = new Map(sponsors.map((s) => [s.id, s.name]))
   const cents = centsFromDollars(amount)
-  const amountWrong = amount.trim() !== '' && cents === null
+  const amountWrong = amountTouched && amount.trim() !== '' && cents === null
 
   const add = () =>
     run(async () => {
@@ -57,6 +59,7 @@ export function SponsorContributions({
         [added, ...contributions].sort((a, b) => b.receivedOn.localeCompare(a.receivedOn)),
       )
       setAmount('')
+      setAmountTouched(false)
       setNote('')
       setInKind(false)
     })
@@ -77,7 +80,7 @@ export function SponsorContributions({
           <p className="text-dim text-[13px]">Add the sponsor to the list first.</p>
         ) : (
           <>
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap items-start gap-3">
               <div className="min-w-0 flex-1 basis-52">
                 <label className={labelClass} htmlFor={`${id}-sponsor`}>
                   SPONSOR
@@ -115,9 +118,16 @@ export function SponsorContributions({
                   onChange={(event) => {
                     setAmount(event.target.value)
                   }}
-                  placeholder="500"
+                  onBlur={() => {
+                    setAmountTouched(true)
+                  }}
                   className={fieldClass}
                 />
+                {amountWrong && (
+                  <p id={`${id}-amount-wrong`} className="text-error mt-1.5 text-[12px]">
+                    Enter dollars, like 500 or 250.50.
+                  </p>
+                )}
               </div>
 
               <div className="min-w-0 flex-1 basis-40">
@@ -138,12 +148,6 @@ export function SponsorContributions({
               </div>
             </div>
 
-            {amountWrong && (
-              <p id={`${id}-amount-wrong`} className="text-error text-[12px]">
-                Enter an amount in dollars, like 500 or 250.50.
-              </p>
-            )}
-
             <div className="flex flex-wrap items-end gap-3">
               <div className="min-w-0 flex-[3] basis-60">
                 <label className={labelClass} htmlFor={`${id}-note`}>
@@ -155,29 +159,33 @@ export function SponsorContributions({
                   value={note}
                   maxLength={200}
                   disabled={busy}
-                  placeholder="Check #1042, or what was donated"
+                  placeholder="Check number or items given"
                   onChange={(event) => {
                     setNote(event.target.value)
                   }}
                   className={fieldClass}
                 />
               </div>
-              <label className="flex min-h-10 cursor-pointer items-center gap-2 text-[13px] max-wide:min-h-11">
-                <input
-                  type="checkbox"
-                  className="checkbox checkbox-sm"
-                  checked={inKind}
-                  disabled={busy}
-                  onChange={(event) => {
-                    setInKind(event.target.checked)
-                  }}
-                />
-                In kind
+              {/* The tip sits beside the label rather than in it, so it isn't part of the
+                  checkbox's name and pressing it doesn't tick the box. */}
+              <div className="flex min-h-10 items-center gap-1.5 max-wide:min-h-11">
+                <label className="flex cursor-pointer items-center gap-2 text-[13px]">
+                  <input
+                    type="checkbox"
+                    className="checkbox checkbox-sm"
+                    checked={inKind}
+                    disabled={busy}
+                    onChange={(event) => {
+                      setInKind(event.target.checked)
+                    }}
+                  />
+                  In kind
+                </label>
                 <InfoTip label="About in-kind gifts">
-                  Parts, tools or services. Enter their estimated value. They're counted
-                  apart from cash.
+                  Parts, tools or services. Enter their estimated value. They're counted apart
+                  from cash.
                 </InfoTip>
-              </label>
+              </div>
             </div>
 
             <div>
@@ -200,61 +208,42 @@ export function SponsorContributions({
       {contributions.length === 0 ? (
         <p className="text-dim text-[13px]">Nothing recorded yet.</p>
       ) : (
-        <div className="border-rule overflow-x-auto border">
-          <table className="table-sm table w-full text-[13px]">
-            <thead>
-              <tr>
-                <th scope="col">Received</th>
-                <th scope="col">Sponsor</th>
-                <th scope="col" className="text-right">Amount</th>
-                <th scope="col">Note</th>
-                <th scope="col">
-                  <span className="sr-only">Remove</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {contributions.map((row) => {
-                const name = names.get(row.sponsorId) ?? '—'
-                return (
-                  <tr key={row.id}>
-                    <td className="whitespace-nowrap">
-                      {longDate(`${row.receivedOn}T12:00:00`)}
-                    </td>
-                    <th scope="row" className="font-medium wrap-anywhere">
-                      {name}
-                    </th>
-                    <td className="text-right whitespace-nowrap tabular-nums">
+        // Rows rather than a table, so the amount and the remove button stay on screen at
+        // phone width without scrolling sideways.
+        <ul className="border-rule divide-rule divide-y border text-[13px]">
+          {contributions.map((row) => {
+            const name = names.get(row.sponsorId) ?? '—'
+            return (
+              <li key={row.id} className="flex items-start gap-3 px-4 py-3">
+                <div className="min-w-0 flex-1">
+                  <p className="flex flex-wrap justify-between gap-x-4">
+                    <span className="font-medium wrap-break-word">{name}</span>
+                    <span className="tabular-nums whitespace-nowrap">
                       {dollars(row.amountCents)}
                       {row.inKind && <span className="text-faint"> in kind</span>}
-                    </td>
-                    <td className="text-dim min-w-40 wrap-anywhere">
-                      {row.note}
-                      {row.recordedBy && (
-                        <span className="text-faint block text-[11px]">
-                          Recorded by {row.recordedBy.fullName}
-                        </span>
-                      )}
-                    </td>
-                    <td className="text-right">
-                      <button
-                        type="button"
-                        aria-label={`Remove ${dollars(row.amountCents)} from ${name}`}
-                        disabled={busy}
-                        onClick={() => {
-                          setDoomed(row)
-                        }}
-                        className={rowAction}
-                      >
-                        ✕
-                      </button>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
+                    </span>
+                  </p>
+                  <p className="text-faint mt-1 text-[12px] wrap-break-word">
+                    {longDate(`${row.receivedOn}T12:00:00`)}
+                    {row.note && <span className="text-dim"> · {row.note}</span>}
+                    {row.recordedBy && <> · Recorded by {row.recordedBy.fullName}</>}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label={`Remove ${dollars(row.amountCents)} from ${name}`}
+                  disabled={busy}
+                  onClick={() => {
+                    setDoomed(row)
+                  }}
+                  className={removeButton}
+                >
+                  ✕
+                </button>
+              </li>
+            )
+          })}
+        </ul>
       )}
 
       {doomed && (

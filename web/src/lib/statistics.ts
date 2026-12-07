@@ -33,12 +33,13 @@ export function termName(term: ApiStatsTerm, current: boolean): string {
 export const yearBefore = (index: number) => (index >= 3 ? index - 3 : null)
 
 /**
- * The rows a table shows, newest first: every semester from the first with anything in it. The
- * current one is always kept, so a tab with nothing yet still has a row to read.
+ * The rows a table shows, newest first: every semester from the first with anything in it, and
+ * always the last year, so the figure's "a year earlier" line points at a row on screen.
  */
 export function rowsToShow<T>(rows: T[], empty: (row: T) => boolean): number[] {
   const first = rows.findIndex((row) => !empty(row))
-  const start = first === -1 ? rows.length - 1 : first
+  const yearAgo = Math.max(0, rows.length - 4)
+  const start = first === -1 ? yearAgo : Math.min(first, yearAgo)
   const indexes: number[] = []
   for (let i = rows.length - 1; i >= start; i--) indexes.push(i)
   return indexes

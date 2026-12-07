@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DashboardContext } from '../../components/dashboard/DashboardLayout'
@@ -77,6 +77,7 @@ const stats = (over: Partial<ApiStatistics> = {}): ApiStatistics => ({
   generatedAt: '2026-12-07T12:00:00.000Z',
   terms,
   members: {
+    since: '2025-08-20T12:00:00.000Z',
     now: { inGoodStanding: 27, accounts: 689 },
     terms: [
       { signups: 105, members: 3, paid: 3, granted: 0, returning: null, new: null },
@@ -105,7 +106,7 @@ const stats = (over: Partial<ApiStatistics> = {}): ApiStatistics => ({
       zeroMoney,
       { dues: 7_500, printCredit: 1_000, sponsorCash: 250_000, sponsorInKind: 12_050, total: 258_500 },
     ],
-    sponsors: [{ name: 'Northgate Manufacturing', cash: 250_000, inKind: 12_050 }],
+    sponsors: [{ id: 's1', name: 'Northgate Manufacturing', cash: 250_000, inKind: 12_050 }],
   },
   printing: {
     terms: [0, 1, 2, 3].map(() => ({
@@ -134,10 +135,38 @@ describe('the statistics desk', () => {
     expect(container.querySelector('[aria-busy="true"]')).toBeInTheDocument()
   })
 
-  it('says so when the server cannot be reached', async () => {
+  it('says so when the server cannot be reached, and tries again', async () => {
     vi.stubGlobal('fetch', stubFetchNetworkError())
     renderPage('members')
     expect(await screen.findByText("Couldn't reach the server.")).toBeInTheDocument()
+
+    vi.stubGlobal('fetch', stubFetch({ '/officer/statistics': stats() }))
+    fireEvent.click(screen.getByRole('button', { name: 'TRY AGAIN' }))
+    expect(await screen.findByRole('region', { name: 'FALL 2026 SO FAR' })).toBeVisible()
+  })
+
+  it('shows a dash, and no comparison, for a semester before records began', async () => {
+    const money = stats().money
+    vi.stubGlobal(
+      'fetch',
+      stubFetch({
+        '/officer/statistics': stats({
+          money: {
+            ...money,
+            terms: [
+              { dues: null, printCredit: null, sponsorCash: null, sponsorInKind: null, total: null },
+              ...money.terms.slice(1),
+            ],
+          },
+        }),
+      }),
+    )
+    renderPage('money')
+
+    const figures = await screen.findByRole('region', { name: 'FALL 2026 SO FAR' })
+    expect(within(figures).queryByText(/Fall 2025/)).toBeNull()
+    const fall2025 = screen.getByRole('rowheader', { name: 'Fall 2025' }).closest('tr')!
+    expect(within(fall2025).getAllByText('—')).toHaveLength(5)
   })
 
   it('refuses a member', () => {
@@ -150,8 +179,8 @@ describe('the statistics desk', () => {
     renderPage('members')
 
     const figures = await screen.findByRole('region', { name: 'FALL 2026 SO FAR' })
-    expect(within(figures).getByText('27')).toBeVisible()
     expect(within(figures).getByText('Fall 2025: 105')).toBeVisible()
+    expect(within(figures).getByText('27 in good standing today, of 689 accounts.')).toBeVisible()
 
     // Hidden tabs are out of the accessibility tree, so this is the one on screen.
     const table = screen.getByRole('region', { name: 'BY SEMESTER' })

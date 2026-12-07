@@ -8,17 +8,23 @@ import { type Figure, Figures, TermTable, sectionLabel } from './statsChrome'
 type Props = { stats: ApiStatistics }
 
 const link =
-  'text-primary font-mono text-[11px] font-medium tracking-[0.12em] underline-offset-4 hover:underline'
+  'text-primary font-mono text-[11px] font-medium tracking-[0.12em] underline-offset-4 hover:underline focus-visible:outline-primary focus-visible:outline-2 focus-visible:outline-offset-2'
 
-/** The headline figures' title and the comparison line under each. */
+/**
+ * The headline figures' title, and the "a year earlier" line under each. A null figure from a
+ * year earlier is unknown, not zero, so it gets no line at all.
+ */
 function current(stats: ApiStatistics) {
   const last = stats.terms.length - 1
   const prior = yearBefore(last)
   return {
     last,
     title: `${termLabel(stats.terms[last]!).toUpperCase()} SO FAR`,
-    before: <T,>(rows: T[], format: (row: T) => string | null) =>
-      prior === null ? null : `${termLabel(stats.terms[prior]!)}: ${format(rows[prior]!) ?? '—'}`,
+    before: <T, V>(rows: T[], pick: (row: T) => V | null, format: (value: V) => string) => {
+      if (prior === null) return null
+      const value = pick(rows[prior]!)
+      return value === null ? null : `${termLabel(stats.terms[prior]!)}: ${format(value)}`
+    },
   }
 }
 
@@ -28,12 +34,11 @@ export function MembershipTab({ stats }: Props) {
   const now = rows[last]!
 
   const figures: Figure[] = [
-    { label: 'IN GOOD STANDING', value: count(stats.members.now.inGoodStanding) },
-    { label: 'SIGNUPS', value: count(now.signups), before: before(rows, (r) => count(r.signups)) },
+    { label: 'SIGNUPS', value: count(now.signups), before: before(rows, (r) => r.signups, count) },
     {
       label: 'DUES PAID OR GRANTED',
       value: orDash(now.members, count),
-      before: before(rows, (r) => orDash(r.members, count)),
+      before: before(rows, (r) => r.members, count),
     },
     { label: 'NEW', value: orDash(now.new, count) },
     { label: 'RETURNING', value: orDash(now.returning, count) },
@@ -41,10 +46,15 @@ export function MembershipTab({ stats }: Props) {
 
   return (
     <>
-      <Figures title={title} figures={figures} />
+      <Figures
+        title={title}
+        figures={figures}
+        note={`${count(stats.members.now.inGoodStanding)} in good standing today, of ${count(stats.members.now.accounts)} accounts.`}
+      />
       <TermTable
         caption="BY SEMESTER"
-        help="Dues counts members with a payment or grant covering the semester. Members from before online dues, or on a free window, aren't in it; IN GOOD STANDING counts everyone paid up today. Summer isn't charged for."
+        helpLabel="About membership by semester"
+        help={`Dues paid and granted count payment records${stats.members.since ? `, kept since ${longDate(stats.members.since)}` : ''}. Members from before then, or on a free window, aren't in them; in good standing counts everyone paid up today. Summer isn't charged for.`}
         terms={stats.terms}
         rows={rows}
         empty={(r) => r.signups === 0 && !r.members}
@@ -56,7 +66,6 @@ export function MembershipTab({ stats }: Props) {
           { label: 'Returning', value: (r) => orDash(r.returning, count) },
         ]}
       />
-      <p className="text-faint text-[12px]">{count(stats.members.now.accounts)} accounts in all.</p>
     </>
   )
 }
@@ -75,28 +84,32 @@ export function LabTab({ stats }: Props) {
   }
 
   const figures: Figure[] = [
-    { label: 'HOURS OPEN', value: hours(now.hours), before: before(rows, (r) => hours(r.hours)) },
-    { label: 'DAYS OPEN', value: count(now.days), before: before(rows, (r) => count(r.days)) },
-    { label: 'OPENINGS', value: count(now.sessions) },
+    { label: 'HOURS OPEN', value: orDash(now.hours, hours), before: before(rows, (r) => r.hours, hours) },
+    { label: 'DAYS OPEN', value: orDash(now.days, count), before: before(rows, (r) => r.days, count) },
+    { label: 'OPENINGS', value: orDash(now.sessions, count) },
     { label: 'AVERAGE OPENING', value: orDash(now.averageHours, hours) },
-    { label: 'ALL TIME', value: hours(stats.lab.allTimeHours) },
   ]
 
   return (
     <>
-      <Figures title={title} figures={figures} />
+      <Figures
+        title={title}
+        figures={figures}
+        note={`${hours(stats.lab.allTimeHours)} since ${longDate(stats.lab.since)}.`}
+      />
       <TermTable
         caption="BY SEMESTER"
+        helpLabel="About lab hours by semester"
         help={`Counted since ${longDate(stats.lab.since)}. An opening that runs past midnight counts towards the day it started.`}
         terms={stats.terms}
         rows={rows}
-        empty={(r) => r.sessions === 0 && r.hours === 0}
+        empty={(r) => !r.sessions && !r.hours}
         columns={[
-          { label: 'Hours', value: (r) => hours(r.hours) },
-          { label: 'Days', value: (r) => count(r.days) },
-          { label: 'Openings', value: (r) => count(r.sessions) },
+          { label: 'Hours', value: (r) => orDash(r.hours, hours) },
+          { label: 'Days', value: (r) => orDash(r.days, count) },
+          { label: 'Openings', value: (r) => orDash(r.sessions, count) },
           { label: 'Average', value: (r) => orDash(r.averageHours, hours) },
-          { label: 'Closed at curfew', value: (r) => count(r.closedByCurfew) },
+          { label: 'Closed at curfew', value: (r) => orDash(r.closedByCurfew, count) },
         ]}
       />
     </>
@@ -108,35 +121,43 @@ export function MoneyTab({ stats }: Props) {
   const rows = stats.money.terms
   const now = rows[last]!
   const all = stats.money.allTime
+  const money = (cents: number | null) => orDash(cents, dollars)
 
   const figures: Figure[] = [
-    { label: 'TOTAL', value: dollars(now.total), before: before(rows, (r) => dollars(r.total)) },
-    { label: 'DUES', value: dollars(now.dues) },
-    { label: 'PRINT CREDIT', value: dollars(now.printCredit) },
-    { label: 'SPONSORSHIP', value: dollars(now.sponsorCash) },
-    { label: 'IN KIND', value: dollars(now.sponsorInKind) },
+    { label: 'TOTAL', value: money(now.total), before: before(rows, (r) => r.total, dollars) },
+    { label: 'DUES', value: money(now.dues) },
+    { label: 'PRINT CREDIT', value: money(now.printCredit) },
+    { label: 'SPONSORSHIP', value: money(now.sponsorCash) },
+    { label: 'IN KIND', value: money(now.sponsorInKind) },
   ]
 
   return (
     <>
-      <Figures title={title} figures={figures} />
+      <Figures
+        title={title}
+        figures={figures}
+        note={`All time: ${dollars(all.total)}${all.sponsorInKind > 0 ? `, plus ${dollars(all.sponsorInKind)} in kind` : ''}.`}
+      />
       <TermTable
         caption="BY SEMESTER"
-        help="Money in, less refunds. In-kind gifts are their estimated value and aren't in the total."
+        helpLabel="About money by semester"
+        help="Money in, less refunds. A dash is a semester from before that kind of money was recorded here. In-kind gifts are their estimated value and aren't in the total."
         terms={stats.terms}
         rows={rows}
-        empty={(r) => r.total === 0 && r.sponsorInKind === 0}
+        empty={(r) => !r.total && !r.sponsorInKind}
         columns={[
-          { label: 'Dues', value: (r) => dollars(r.dues) },
-          { label: 'Print credit', value: (r) => dollars(r.printCredit) },
-          { label: 'Sponsorship', value: (r) => dollars(r.sponsorCash) },
-          { label: 'Total', value: (r) => dollars(r.total) },
-          { label: 'In kind', value: (r) => dollars(r.sponsorInKind) },
+          { label: 'Dues', value: (r) => money(r.dues) },
+          { label: 'Print credit', value: (r) => money(r.printCredit) },
+          { label: 'Sponsorship', value: (r) => money(r.sponsorCash) },
+          { label: 'Total', value: (r) => money(r.total) },
+          { label: 'In kind', value: (r) => money(r.sponsorInKind) },
         ]}
       />
 
-      <section aria-label="By sponsor" className="mb-8 max-w-[40rem]">
-        <h2 className={sectionLabel}>BY SPONSOR, ALL TIME</h2>
+      <section aria-labelledby="stats-by-sponsor" className="mb-8 max-w-[40rem]">
+        <h2 id="stats-by-sponsor" className={sectionLabel}>
+          BY SPONSOR, ALL TIME
+        </h2>
         {stats.money.sponsors.length === 0 ? (
           <p className="text-dim text-[13px]">No contributions recorded.</p>
         ) : (
@@ -151,8 +172,8 @@ export function MoneyTab({ stats }: Props) {
               </thead>
               <tbody>
                 {stats.money.sponsors.map((s) => (
-                  <tr key={s.name}>
-                    <th scope="row" className="font-medium wrap-anywhere">{s.name}</th>
+                  <tr key={s.id}>
+                    <th scope="row" className="font-medium wrap-break-word">{s.name}</th>
                     <td className="text-right tabular-nums">{dollars(s.cash)}</td>
                     <td className="text-right tabular-nums">{dollars(s.inKind)}</td>
                   </tr>
@@ -167,10 +188,6 @@ export function MoneyTab({ stats }: Props) {
           </Link>
         </p>
       </section>
-
-      <p className="text-faint text-[12px] tabular-nums">
-        All time: {dollars(all.total)}, plus {dollars(all.sponsorInKind)} in kind.
-      </p>
     </>
   )
 }
@@ -179,10 +196,11 @@ export function PrintingTab({ stats }: Props) {
   const { last, title, before } = current(stats)
   const rows = stats.printing.terms
   const now = rows[last]!
+  const grams = (g: number) => `${count(g)} g`
 
   const figures: Figure[] = [
-    { label: 'PRINTS DONE', value: count(now.done), before: before(rows, (r) => count(r.done)) },
-    { label: 'FILAMENT', value: `${count(now.grams)} g`, before: before(rows, (r) => `${count(r.grams)} g`) },
+    { label: 'PRINTS DONE', value: count(now.done), before: before(rows, (r) => r.done, count) },
+    { label: 'FILAMENT', value: grams(now.grams), before: before(rows, (r) => r.grams, grams) },
     { label: 'MEMBERS PRINTING', value: count(now.members) },
     { label: 'MEDIAN TURNAROUND', value: orDash(now.medianTurnaroundHours, hours) },
     { label: 'NEWLY TRAINED', value: count(now.trained) },
@@ -193,7 +211,8 @@ export function PrintingTab({ stats }: Props) {
       <Figures title={title} figures={figures} />
       <TermTable
         caption="BY SEMESTER"
-        help="Requests count when submitted; done and rejected count when an officer settled them. Turnaround runs from submission to done. Print time is the slicer's estimate."
+        helpLabel="About printing by semester"
+        help="Requests count when submitted; done and rejected count when an officer settled them. Turnaround runs from submission to done. Print time is the slicer's estimate, so prints that weren't sliced here have none."
         terms={stats.terms}
         rows={rows}
         empty={(r) => r.submitted === 0 && r.done === 0 && r.rejected === 0 && r.trained === 0}
@@ -202,8 +221,8 @@ export function PrintingTab({ stats }: Props) {
           { label: 'Members', value: (r) => count(r.members) },
           { label: 'Done', value: (r) => count(r.done) },
           { label: 'Rejected', value: (r) => count(r.rejected) },
-          { label: 'Filament', value: (r) => `${count(r.grams)} g` },
-          { label: 'Print time', value: (r) => hours(r.printHours) },
+          { label: 'Filament', value: (r) => grams(r.grams) },
+          { label: 'Print time', value: (r) => orDash(r.printHours, hours) },
           { label: 'Turnaround', value: (r) => orDash(r.medianTurnaroundHours, hours) },
           { label: 'Trained', value: (r) => count(r.trained) },
         ]}
@@ -219,17 +238,22 @@ export function BorrowingTab({ stats }: Props) {
   const { last, title, before } = current(stats)
   const rows = stats.equipment.terms
   const now = rows[last]!
+  const overdue = stats.equipment.overdueNow
 
   const figures: Figure[] = [
-    { label: 'OVERDUE NOW', value: count(stats.equipment.overdueNow) },
-    { label: 'CHECKED OUT', value: count(now.checkedOut), before: before(rows, (r) => count(r.checkedOut)) },
+    { label: 'CHECKED OUT', value: count(now.checkedOut), before: before(rows, (r) => r.checkedOut, count) },
     { label: 'BORROWERS', value: count(now.borrowers) },
+    { label: 'RETURNED', value: count(now.returned) },
     { label: 'RETURNED LATE', value: count(now.returnedLate) },
   ]
 
   return (
     <>
-      <Figures title={title} figures={figures} />
+      <Figures
+        title={title}
+        figures={figures}
+        note={overdue === 0 ? 'Nothing overdue today.' : `${count(overdue)} overdue today.`}
+      />
       <TermTable
         caption="BY SEMESTER"
         terms={stats.terms}
@@ -243,15 +267,17 @@ export function BorrowingTab({ stats }: Props) {
           { label: 'Late', value: (r) => count(r.returnedLate) },
         ]}
       />
-      <section aria-label="Most borrowed" className="max-w-[40rem]">
-        <h2 className={sectionLabel}>MOST BORROWED, ALL TIME</h2>
+      <section aria-labelledby="stats-most-borrowed" className="max-w-[40rem]">
+        <h2 id="stats-most-borrowed" className={sectionLabel}>
+          MOST BORROWED, ALL TIME
+        </h2>
         {stats.equipment.mostBorrowed.length === 0 ? (
           <p className="text-dim text-[13px]">Nothing borrowed yet.</p>
         ) : (
           <ol className="border-rule divide-rule divide-y border text-[13px]">
             {stats.equipment.mostBorrowed.map((item) => (
-              <li key={item.name} className="flex justify-between gap-4 px-4 py-2">
-                <span className="wrap-anywhere">{item.name}</span>
+              <li key={item.id} className="flex justify-between gap-4 px-4 py-2">
+                <span className="wrap-break-word">{item.name}</span>
                 <span className="text-dim tabular-nums whitespace-nowrap">
                   {count(item.loans)} {item.loans === 1 ? 'loan' : 'loans'}
                 </span>
@@ -270,7 +296,7 @@ export function ActivityTab({ stats }: Props) {
   const now = rows[last]!
 
   const figures: Figure[] = [
-    { label: 'PROJECTS', value: count(now.projects), before: before(rows, (r) => count(r.projects)) },
+    { label: 'PROJECTS', value: count(now.projects), before: before(rows, (r) => r.projects, count) },
     { label: 'PROJECT MEMBERS', value: count(now.projectSeats) },
     { label: 'CLUB EVENTS', value: count(now.clubEvents) },
     { label: 'CONTACT MESSAGES', value: count(now.contactMessages) },
@@ -281,6 +307,7 @@ export function ActivityTab({ stats }: Props) {
       <Figures title={title} figures={figures} />
       <TermTable
         caption="BY SEMESTER"
+        helpLabel="About activity by semester"
         help="Project members counts each place on a project, so someone on two projects counts twice. Events are published ones, by start date. Regular project meetings aren't events and aren't counted."
         terms={stats.terms}
         rows={rows}

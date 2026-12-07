@@ -95,7 +95,7 @@ const panelLabel =
 
 /** The quiet text buttons that sit inside a row rather than under it. */
 const rowAction =
-  'cursor-pointer px-2 font-mono text-[10px] font-medium tracking-[0.14em] transition-colors duration-200 disabled:opacity-50'
+  'cursor-pointer px-2 font-mono text-[10px] font-medium tracking-[0.14em] transition-colors duration-200 disabled:opacity-50 focus-visible:outline-primary focus-visible:outline-2 focus-visible:outline-offset-2'
 
 /**
  * One read shared by the sponsor list and the tier sheet, including its fine print.

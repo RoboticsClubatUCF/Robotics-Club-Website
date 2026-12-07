@@ -122,8 +122,9 @@ describe('the figures', () => {
     })
 
     const after = await statistics(now)
-    expect(after.lab.terms[last]!.hours - before.lab.terms[last]!.hours).toBeCloseTo(2, 1)
-    expect(after.lab.terms[last]!.sessions - before.lab.terms[last]!.sessions).toBe(1)
+    // Unknown before the first session, so a fresh log starts from nothing.
+    expect(after.lab.terms[last]!.hours! - (before.lab.terms[last]!.hours ?? 0)).toBeCloseTo(2, 1)
+    expect(after.lab.terms[last]!.sessions! - (before.lab.terms[last]!.sessions ?? 0)).toBe(1)
     expect(after.lab.allTimeHours - before.lab.allTimeHours).toBeCloseTo(2, 1)
   })
 
@@ -143,14 +144,29 @@ describe('the figures', () => {
     const after = await statistics(now)
     const was = before.money.terms[last]!
     const is = after.money.terms[last]!
-    expect(is.sponsorCash - was.sponsorCash).toBe(50_000)
-    expect(is.sponsorInKind - was.sponsorInKind).toBe(12_000)
-    expect(is.total - was.total).toBe(50_000)
+    expect(is.sponsorCash! - (was.sponsorCash ?? 0)).toBe(50_000)
+    expect(is.sponsorInKind! - (was.sponsorInKind ?? 0)).toBe(12_000)
+    expect(is.total! - (was.total ?? 0)).toBe(50_000)
     expect(after.money.sponsors.find((s) => s.name === `${PREFIX}acme`)).toEqual({
+      id: sponsor.id,
       name: `${PREFIX}acme`,
       cash: 50_000,
       inKind: 12_000,
     })
+  })
+
+  it('answers null, not zero, for semesters before the lab log began', async () => {
+    const now = new Date()
+    // A session in the current term makes the log's start this term at the latest.
+    await prisma.labSession.create({
+      data: { openedAt: new Date(now.getTime() - 3_600_000), openedById: officerId, closedAt: now },
+    })
+    const stats = await statistics(now)
+    const since = stats.lab.since!
+    stats.terms.forEach((w, i) => {
+      if (new Date(w.to) < since) expect(stats.lab.terms[i]!.hours).toBeNull()
+    })
+    expect(stats.lab.terms.at(-1)!.hours).not.toBeNull()
   })
 
   it('counts a signup in the semester it happened', async () => {
