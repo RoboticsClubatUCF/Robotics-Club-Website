@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { Outlet, useLocation } from 'react-router'
 import { SiteNav } from './SiteNav'
 import { SiteFooter } from './SiteFooter'
+import { CookieNotice } from './CookieNotice'
 
 /**
  * The chrome every page sits inside.
@@ -52,6 +53,8 @@ export function SiteLayout() {
         <Outlet />
       </main>
       {!workspace && <SiteFooter />}
+      {/* Not over the slicer, which fills the window and has its own bar at the bottom. */}
+      {!workspace && <CookieNotice />}
     </div>
   )
 }

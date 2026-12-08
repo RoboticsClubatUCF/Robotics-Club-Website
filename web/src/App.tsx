@@ -4,6 +4,7 @@ import { SiteLayout } from './components/layout/SiteLayout'
 import { SessionProvider } from './lib/auth/auth'
 import { DashboardLayout } from './components/dashboard/DashboardLayout'
 import { AboutPage } from './pages/public/AboutPage'
+import { CookiesPage } from './pages/public/CookiesPage'
 import { EventsPage } from './pages/public/EventsPage'
 import { HomePage } from './pages/public/HomePage'
 import { JoinPage } from './pages/auth/JoinPage'
@@ -252,6 +253,7 @@ function App() {
             <Route path="events" element={<EventsPage />} />
             <Route path="sponsors" element={<SponsorsPage />} />
             <Route path="about" element={<AboutPage />} />
+            <Route path="cookies" element={<CookiesPage />} />
             <Route path="projects" element={<ProjectsPage />} />
             <Route path="projects/:slug" element={<ProjectPage />} />
             {/* A section of the project rather than a page of its own: it reads the same
