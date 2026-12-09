@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { fieldClass, inlineActionClass } from '../shared/formChrome'
 import { patchJson } from '../../lib/api/api'
 import type { ApiPastOfficerList } from '../../lib/api/api'
@@ -13,12 +13,16 @@ const headingClass = 'text-faint font-mono text-[13px] font-bold tracking-[0.2em
 export function TermHeading({
   term,
   editing,
+  adding,
   onSaved,
   onAdd,
 }: {
   term: string
   editing: boolean
-  onSaved: (list: ApiPastOfficerList) => void
+  /** Whether the add form under this heading is open. */
+  adding: boolean
+  /** `to` is the name typed; the page finds it on the list, merged or not. */
+  onSaved: (list: ApiPastOfficerList, to: string) => void
   onAdd: () => void
 }) {
   const id = useId()
@@ -26,6 +30,23 @@ export function TermHeading({
   const [value, setValue] = useState(term)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const renameButton = useRef<HTMLButtonElement>(null)
+  /** Set on CANCEL, so focus goes back to RENAME once it's drawn again. */
+  const refocus = useRef(false)
+
+  useEffect(() => {
+    if (!renaming && refocus.current) {
+      refocus.current = false
+      renameButton.current?.focus()
+    }
+  }, [renaming])
+
+  const cancel = () => {
+    refocus.current = true
+    setRenaming(false)
+    setValue(term)
+    setError('')
+  }
 
   if (!editing) return <h2 className={`${headingClass} mb-4`}>{term}</h2>
 
@@ -33,6 +54,12 @@ export function TermHeading({
     return (
       <form
         className="mb-4 flex flex-wrap items-center gap-3"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && !busy) {
+            event.preventDefault()
+            cancel()
+          }
+        }}
         onSubmit={(event) => {
           event.preventDefault()
           setBusy(true)
@@ -43,7 +70,7 @@ export function TermHeading({
           })
             .then((list) => {
               setRenaming(false)
-              onSaved(list)
+              onSaved(list, value)
             })
             .catch((cause: unknown) => {
               setError(explainApiError(cause))
@@ -74,11 +101,7 @@ export function TermHeading({
           type="button"
           className={inlineActionClass}
           disabled={busy}
-          onClick={() => {
-            setRenaming(false)
-            setValue(term)
-            setError('')
-          }}
+          onClick={cancel}
         >
           CANCEL
         </button>
@@ -95,8 +118,10 @@ export function TermHeading({
     <div className="mb-4 flex flex-wrap items-baseline gap-x-5 gap-y-1">
       <h2 className={headingClass}>{term}</h2>
       <button
+        ref={renameButton}
         type="button"
         className={inlineActionClass}
+        data-focus={`rename:${term}`}
         aria-label={`Rename ${term}`}
         onClick={() => {
           setValue(term)
@@ -108,7 +133,9 @@ export function TermHeading({
       <button
         type="button"
         className={inlineActionClass}
+        data-focus={`add:${term}`}
         aria-label={`Add somebody to ${term}`}
+        aria-expanded={adding}
         onClick={onAdd}
       >
         + ADD

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ConfirmDialog } from '../shared/ConfirmDialog'
 import { MemberSearch } from '../shared/MemberSearch'
@@ -22,9 +22,13 @@ const formButton = 'btn h-11 min-h-11 px-6 text-[13px] font-semibold'
 const smallButton =
   'border-rule text-faint hover:text-primary hover:border-primary min-h-11 cursor-pointer border px-4 font-mono text-[10px] font-medium tracking-[0.14em] transition-colors duration-200 disabled:cursor-default disabled:opacity-50 wide:min-h-9 focus-visible:outline-primary focus-visible:outline-2 focus-visible:outline-offset-2'
 
+/** What a write did, so the page can say so and put focus somewhere sensible. */
+export type FormOutcome = 'added' | 'saved' | 'deleted' | 'photo'
+
 /**
- * Adding or editing one person on the past officers list. `row` null is a new person; their
- * photo can be added once they're saved, because the upload is filed against the row.
+ * Adding or editing one person on the past officers list. `row` null is a new person; the
+ * page reopens the form on the saved row so a photo can go on, since the upload is filed
+ * against the row.
  */
 export function PastOfficerForm({
   row,
@@ -39,7 +43,7 @@ export function PastOfficerForm({
   defaultTerm: string
   terms: string[]
   positions: string[]
-  onSaved: (list: ApiPastOfficerList, closed: boolean) => void
+  onSaved: (list: ApiPastOfficerList, outcome: FormOutcome) => void
   onCancel: () => void
 }) {
   const id = useId()
@@ -52,19 +56,31 @@ export function PastOfficerForm({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const formRef = useRef<HTMLFormElement>(null)
+  const firstField = useRef<HTMLInputElement>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const photoButton = useRef<HTMLButtonElement>(null)
 
-  const run = (request: Promise<ApiPastOfficerList>, closed: boolean) => {
+  // Opened by a press somewhere else on the page, often above or below it on a phone.
+  useEffect(() => {
+    firstField.current?.focus({ preventScroll: true })
+    formRef.current?.scrollIntoView?.({ block: 'start' })
+  }, [])
+
+  const run = (request: Promise<ApiPastOfficerList>, outcome: FormOutcome) => {
     setBusy(true)
     setError('')
     request
       .then((list) => {
-        onSaved(list, closed)
+        onSaved(list, outcome)
       })
       .catch((cause: unknown) => {
         setError(explainApiError(cause))
       })
       .finally(() => {
         setBusy(false)
+        setUploading(false)
       })
   }
 
@@ -75,12 +91,13 @@ export function PastOfficerForm({
       row === null
         ? postJson<ApiPastOfficerList>('/officer/past-officers', body)
         : patchJson<ApiPastOfficerList>(`/officer/past-officers/${row.id}`, body),
-      true,
+      row === null ? 'added' : 'saved',
     )
   }
 
   const upload = (file: File) => {
     if (row === null) return
+    setUploading(true)
     run(
       downscaleImage(file).then(({ file: small }) => {
         const form = new FormData()
@@ -90,14 +107,22 @@ export function PastOfficerForm({
           form,
         )
       }),
-      false,
+      'photo',
     )
   }
 
   return (
     <form
+      ref={formRef}
       onSubmit={save}
-      className="mb-4 grid grid-cols-1 gap-4 border border-rule bg-base-200 p-5 wide:grid-cols-2"
+      onKeyDown={(event) => {
+        // The delete dialog handles its own Escape.
+        if (event.key === 'Escape' && !confirmingDelete && !busy) {
+          event.preventDefault()
+          onCancel()
+        }
+      }}
+      className="mb-4 grid scroll-mt-24 grid-cols-1 gap-4 border border-rule bg-base-200 p-5 wide:grid-cols-2"
       aria-label={row === null ? 'Add a past officer' : `Edit ${row.fullName}`}
     >
       <div>
@@ -105,6 +130,7 @@ export function PastOfficerForm({
           TERM
         </label>
         <input
+          ref={firstField}
           id={`${id}-term`}
           className={fieldClass}
           list={`${id}-terms`}
@@ -186,20 +212,28 @@ export function PastOfficerForm({
                 className="size-16 border border-rule object-cover object-top"
               />
             )}
-            <label className={`${smallButton} inline-flex items-center`}>
-              {row.photoUrl === null ? 'UPLOAD' : 'REPLACE'}
-              <input
-                type="file"
-                accept={ACCEPTED_IMAGE_TYPES}
-                className="sr-only"
-                disabled={busy}
-                onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  event.target.value = ''
-                  if (file) upload(file)
-                }}
-              />
-            </label>
+            <input
+              ref={fileInput}
+              type="file"
+              accept={ACCEPTED_IMAGE_TYPES}
+              hidden
+              onChange={(event) => {
+                const file = event.target.files?.[0]
+                // Cleared first, so choosing the same file again still fires.
+                event.target.value = ''
+                if (file) upload(file)
+              }}
+            />
+            <button
+              ref={photoButton}
+              type="button"
+              className={smallButton}
+              disabled={busy}
+              aria-label={`${row.photoUrl === null ? 'Upload' : 'Replace'} the photo of ${row.fullName}`}
+              onClick={() => fileInput.current?.click()}
+            >
+              {uploading ? 'UPLOADING…' : row.photoUrl === null ? 'UPLOAD' : 'REPLACE'}
+            </button>
             {row.photoUrl !== null && (
               <button
                 type="button"
@@ -210,8 +244,10 @@ export function PastOfficerForm({
                     deleteJson<ApiPastOfficerList>(
                       `/officer/past-officers/${row.id}/photo`,
                     ),
-                    false,
+                    'photo',
                   )
+                  // REMOVE goes away with the photo; UPLOAD takes its place.
+                  photoButton.current?.focus()
                 }}
               >
                 REMOVE
@@ -234,7 +270,7 @@ export function PastOfficerForm({
 
       <div className="flex flex-wrap gap-3 wide:col-span-2">
         <button type="submit" className={`${formButton} btn-primary`} disabled={busy}>
-          {busy ? 'SAVING…' : row === null ? 'ADD' : 'SAVE'}
+          {busy && !uploading ? 'SAVING…' : row === null ? 'ADD' : 'SAVE'}
         </button>
         <button
           type="button"
@@ -268,7 +304,10 @@ export function PastOfficerForm({
           }}
           onConfirm={() => {
             setConfirmingDelete(false)
-            run(deleteJson<ApiPastOfficerList>(`/officer/past-officers/${row.id}`), true)
+            run(
+              deleteJson<ApiPastOfficerList>(`/officer/past-officers/${row.id}`),
+              'deleted',
+            )
           }}
         >
           <p>They come off the past officers list.</p>

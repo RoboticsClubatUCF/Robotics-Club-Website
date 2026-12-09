@@ -250,7 +250,15 @@ describe('PastOfficersPage', () => {
         fullName: 'Nia Brooks',
         userId: null,
       })
-      expect(screen.queryByRole('form')).not.toBeInTheDocument()
+      // Reopened on the saved row, so a photo can go on.
+      expect(screen.getByRole('form', { name: 'Edit Nia Brooks' })).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'Upload the photo of Nia Brooks' }),
+      ).toBeInTheDocument()
+      expect(screen.getByRole('status')).toHaveTextContent('Added Nia Brooks.')
+      expect(
+        screen.queryByRole('button', { name: 'ADD A PAST OFFICER' }),
+      ).not.toBeInTheDocument()
     })
 
     it('moves somebody, and cannot move the first one up', async () => {
@@ -265,11 +273,76 @@ describe('PastOfficersPage', () => {
         const call = fetch.mock.calls.find(([input]) => urlOf(input).endsWith('/move'))
         expect(bodyOf(call?.[1])).toEqual({ direction: 'down' })
       })
+      // Focus stays on the arrow pressed, and the new place is read out.
+      await waitFor(() => {
+        expect(document.activeElement).toBe(
+          screen.getByRole('button', { name: 'Move Priya Raman down' }),
+        )
+      })
+      expect(screen.getByRole('status')).toHaveTextContent('Priya Raman is now 1 of 2.')
     })
 
-    it('renames a term', async () => {
-      const fetch = await startEditing()
+    it('shows a failed move under its own term', async () => {
+      await startEditing()
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() =>
+          Promise.resolve(
+            new Response(JSON.stringify({ error: 'No such past officer' }), {
+              status: 404,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          ),
+        ),
+      )
 
+      fireEvent.click(screen.getByRole('button', { name: 'Move Ryan Delacroix down' }))
+
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent('No such past officer')
+      let block = screen.getByRole('heading', { name: '2022–2023' }).parentElement!
+      while (!block.querySelector('ul')) block = block.parentElement!
+      expect(block).toContainElement(alert)
+    })
+
+    it('can only reorder the whole list, not a filtered one', async () => {
+      await startEditing()
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'ryan' } })
+
+      expect(
+        screen.getByRole('button', { name: 'Move Ryan Delacroix down' }),
+      ).toBeDisabled()
+      expect(
+        screen.getByText('Clear the search and filters to reorder.'),
+      ).toBeInTheDocument()
+    })
+
+    it('closes a form on Escape and puts focus back on its EDIT', async () => {
+      await startEditing()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Grace Okonkwo' }))
+      const form = screen.getByRole('form', { name: 'Edit Grace Okonkwo' })
+      expect(document.activeElement).toBe(within(form).getByLabelText('TERM'))
+
+      fireEvent.keyDown(within(form).getByLabelText('NAME'), { key: 'Escape' })
+
+      expect(screen.queryByRole('form')).not.toBeInTheDocument()
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Edit Grace Okonkwo' }),
+      )
+    })
+
+    it('renames a term, keeping its chip pressed and focus on its RENAME', async () => {
+      const renamed = list.map((row) =>
+        row.term === '2023–2024' ? { ...row, term: 'Fall 2023' } : row,
+      )
+      const fetch = await startEditing((_url, init) =>
+        init?.method === 'PATCH'
+          ? { officers: renamed.map(asRow), seats: [] }
+          : undefined,
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: '2023–2024' }))
       fireEvent.click(screen.getByRole('button', { name: 'Rename 2023–2024' }))
       fireEvent.change(screen.getByLabelText('Rename 2023–2024'), {
         target: { value: 'Fall 2023' },
@@ -280,10 +353,24 @@ describe('PastOfficersPage', () => {
         const call = fetch.mock.calls.find(([input]) => urlOf(input).endsWith('/terms'))
         expect(bodyOf(call?.[1])).toEqual({ from: '2023–2024', to: 'Fall 2023' })
       })
+      expect(await screen.findByText('Grace Okonkwo')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'FALL 2023' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+      await waitFor(() => {
+        expect(document.activeElement).toBe(
+          screen.getByRole('button', { name: 'Rename Fall 2023' }),
+        )
+      })
     })
 
-    it('confirms before deleting', async () => {
-      const fetch = await startEditing()
+    it('confirms before deleting, then focuses the next person', async () => {
+      const fetch = await startEditing((_url, init) =>
+        init?.method === 'DELETE'
+          ? { officers: list.slice(1).map(asRow), seats: [] }
+          : undefined,
+      )
 
       fireEvent.click(screen.getByRole('button', { name: 'Edit Priya Raman' }))
       fireEvent.click(screen.getByRole('button', { name: 'DELETE' }))
@@ -292,6 +379,11 @@ describe('PastOfficersPage', () => {
       fireEvent.click(screen.getByRole('button', { name: 'REMOVE' }))
       await waitFor(() => {
         expect(fetch.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(true)
+      })
+      await waitFor(() => {
+        expect(document.activeElement).toBe(
+          screen.getByRole('button', { name: 'Edit Elena Vasquez' }),
+        )
       })
     })
 

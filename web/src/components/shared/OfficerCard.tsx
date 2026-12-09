@@ -118,7 +118,7 @@ export function OfficerCard({
             aria-hidden
           />
         ) : name ? (
-          <div className="mt-1.5 text-base leading-tight font-semibold tracking-[-0.01em]">
+          <div className="mt-1.5 text-base leading-tight font-semibold tracking-[-0.01em] wrap-anywhere">
             {name}
           </div>
         ) : (
