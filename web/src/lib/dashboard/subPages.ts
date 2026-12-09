@@ -57,8 +57,10 @@ export const STATISTICS_PAGES: readonly SubPage[] = [
   { label: 'LAB HOURS', to: '/dashboard/officer/statistics/lab' },
   { label: 'MONEY', to: '/dashboard/officer/statistics/money' },
   { label: 'PRINTING', to: '/dashboard/officer/statistics/printing' },
+  { label: 'FILAMENT', to: '/dashboard/officer/statistics/filament' },
   { label: 'BORROWING', to: '/dashboard/officer/statistics/borrowing' },
   { label: 'ACTIVITY', to: '/dashboard/officer/statistics/activity' },
+  { label: 'SURVEY', to: '/dashboard/officer/statistics/survey' },
 ]
 
 export const PROJECTS_DESK_PAGES: readonly SubPage[] = [
@@ -70,7 +72,6 @@ export const PROJECTS_DESK_PAGES: readonly SubPage[] = [
 export const PRINT_QUEUE_PAGES: readonly SubPage[] = [
   { label: 'QUEUE', to: '/dashboard/officer/print' },
   { label: 'SLICER PROFILES', to: '/dashboard/officer/print/profiles' },
-  { label: 'FILAMENT USAGE', to: '/dashboard/officer/print/usage' },
   { label: 'OPERATORS', to: '/dashboard/officer/print/operators' },
 ]
 

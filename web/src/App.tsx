@@ -64,9 +64,6 @@ const OfficerPrintOperatorsPage = lazy(async () => ({
 const OfficerSlicerProfilesPage = lazy(async () => ({
   default: (await import('./pages/officer/OfficerSlicerProfilesPage')).OfficerSlicerProfilesPage,
 }))
-const OfficerPrintUsagePage = lazy(async () => ({
-  default: (await import('./pages/officer/OfficerPrintUsagePage')).OfficerPrintUsagePage,
-}))
 const OfficerProjectsPage = lazy(async () => ({
   default: (await import('./pages/officer/OfficerProjectsPage')).OfficerProjectsPage,
 }))
@@ -226,7 +223,7 @@ function App() {
               {/* Under the queue, like the survey's questions under the survey: the same
                   officers, and PRINT QUEUE stays lit while either is open. */}
               <Route path="officer/print/profiles" element={<OfficerSlicerProfilesPage />} />
-              <Route path="officer/print/usage" element={<OfficerPrintUsagePage />} />
+              <Route path="officer/print/usage" element={<Navigate to="/dashboard/officer/statistics/filament" replace />} />
               <Route path="officer/print/operators" element={<OfficerPrintOperatorsPage />} />
               <Route path="officer/equipment" element={<OfficerEquipmentPage />} />
               <Route path="officer/statistics" element={<Navigate to="/dashboard/officer/statistics/members" replace />} />
@@ -235,7 +232,9 @@ function App() {
               <Route path="officer/statistics/money" element={<OfficerStatisticsPage part="money" />} />
               <Route path="officer/statistics/printing" element={<OfficerStatisticsPage part="printing" />} />
               <Route path="officer/statistics/borrowing" element={<OfficerStatisticsPage part="borrowing" />} />
+              <Route path="officer/statistics/filament" element={<OfficerStatisticsPage part="filament" />} />
               <Route path="officer/statistics/activity" element={<OfficerStatisticsPage part="activity" />} />
+              <Route path="officer/statistics/survey" element={<OfficerStatisticsPage part="survey" />} />
             </Route>
             {/* Dues moved inside the dashboard. This stays because the address is out in
                 the world: it's in browser histories, and it was the Stripe `return_url`

@@ -1481,6 +1481,31 @@ export type ApiStatistics = {
       returning: number | null
       new: number | null
     }[]
+    /**
+     * Each semester's members followed into the next paid semester and a year on. Null where
+     * either end is unknown, or hasn't happened yet.
+     */
+    retention: {
+      members: number | null
+      keptNext: number | null
+      keptYear: number | null
+      new: number | null
+      newKeptNext: number | null
+    }[]
+    active: {
+      /** The first recorded sign-in; before it, `signedIn`, `active` and `idle` are null. */
+      since: string | null
+      terms: {
+        signedIn: number | null
+        printed: number
+        borrowed: number
+        onProject: number
+        /** Anyone who did any of the four. */
+        active: number | null
+        /** Members (paid or granted) who did none of them. */
+        idle: number | null
+      }[]
+    }
   }
   lab: {
     /** When the log began; null until the lab first opens after it shipped. */
@@ -1495,6 +1520,12 @@ export type ApiStatistics = {
       averageHours: number | null
       closedByCurfew: number | null
     }[]
+    /** Hours open by weekday and hour; null before the log began. */
+    week: {
+      current: ApiLabWeek | null
+      last: ApiLabWeek | null
+      allTime: ApiLabWeek | null
+    }
   }
   money: {
     allTime: ApiMoneyTotals
@@ -1508,11 +1539,21 @@ export type ApiStatistics = {
       members: number
       done: number
       rejected: number
+      /** Rejected after it was put on a printer: failed or cancelled. */
+      stopped: number
       grams: number
       /** Null when none of the finished prints carried a slicer estimate. */
       printHours: number | null
       medianTurnaroundHours: number | null
       trained: number
+    }[]
+    recentRejections: {
+      id: string
+      fileName: string
+      settledAt: string
+      stopped: boolean
+      note: string | null
+      project: string | null
     }[]
   }
   equipment: {
@@ -1534,8 +1575,52 @@ export type ApiStatistics = {
       projectEvents: number
       contactMessages: number
     }[]
+    /** This semester's projects, from its start to now. */
+    projects: ApiProjectHealth[]
+  }
+  survey: {
+    /** Indexes into `terms`: the last four semesters whose members are known. */
+    terms: number[]
+    questions: ApiSurveyBreakdown[]
   }
 }
+
+/**
+ * The campus week, Monday first, by weekday and hour: hours the lab was open in each, and hours
+ * of the range in each. `hours[day][hour] / slots[day][hour]` is how often it was open then.
+ */
+export type ApiLabWeek = {
+  from: string
+  to: string
+  hours: number[][]
+  slots: number[][]
+}
+
+export type ApiProjectHealth = {
+  id: string
+  slug: string
+  title: string
+  status: 'CONCEPT' | 'IN_PROGRESS' | 'COMPLETED' | 'ARCHIVED'
+  leads: number
+  /** Everyone on it, leads included. */
+  members: number
+  /** Meetings its schedule has held so far, cancelled ones left out. */
+  meetings: number
+  events: number
+  prints: number
+}
+
+/** One choice question; each column's `counts` line up with `options`. */
+export type ApiSurveyBreakdown = {
+  id: string
+  prompt: string
+  multi: boolean
+  options: { id: string; label: string }[]
+  terms: ApiSurveyColumn[]
+  everyone: ApiSurveyColumn
+}
+
+export type ApiSurveyColumn = { answered: number; counts: number[] }
 
 export type ApiMoneyTotals = {
   dues: number

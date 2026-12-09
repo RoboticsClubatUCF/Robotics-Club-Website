@@ -1,8 +1,12 @@
+import { useId } from 'react'
 import { Link } from 'react-router'
-import type { ApiStatistics } from '../../lib/api/api'
-import { longDate } from '../../lib/format/formats'
+import type { ApiStatistics, ApiStatsTerm, ApiSurveyBreakdown } from '../../lib/api/api'
+import { longDate, shortDate } from '../../lib/format/formats'
 import { termLabel } from '../../lib/dues/dues'
-import { count, dollars, hours, orDash, yearBefore } from '../../lib/statistics'
+import { count, dollars, hours, kept, orDash, share, termName, yearBefore } from '../../lib/statistics'
+import { InfoTip } from '../shared/InfoTip'
+import { LabWeek } from './LabWeek'
+import { ProjectHealth } from './ProjectHealth'
 import { type Figure, Figures, TermTable, sectionLabel } from './statsChrome'
 
 type Props = { stats: ApiStatistics }
@@ -32,6 +36,10 @@ export function MembershipTab({ stats }: Props) {
   const { last, title, before } = current(stats)
   const rows = stats.members.terms
   const now = rows[last]!
+  const active = stats.members.active
+  const activeSince = active.since
+    ? ` Signing in is counted since ${longDate(active.since)}.`
+    : ' Signing in is counted from the next time somebody visits.'
 
   const figures: Figure[] = [
     { label: 'SIGNUPS', value: count(now.signups), before: before(rows, (r) => r.signups, count) },
@@ -42,6 +50,11 @@ export function MembershipTab({ stats }: Props) {
     },
     { label: 'NEW', value: orDash(now.new, count) },
     { label: 'RETURNING', value: orDash(now.returning, count) },
+    {
+      label: 'ACTIVE',
+      value: orDash(active.terms[last]!.active, count),
+      before: before(active.terms, (r) => r.active, count),
+    },
   ]
 
   return (
@@ -64,6 +77,37 @@ export function MembershipTab({ stats }: Props) {
           { label: 'Granted', value: (r) => orDash(r.granted, count) },
           { label: 'New', value: (r) => orDash(r.new, count) },
           { label: 'Returning', value: (r) => orDash(r.returning, count) },
+        ]}
+      />
+      <TermTable
+        caption="ACTIVE MEMBERS"
+        helpLabel="About active members"
+        help={`Active is anyone who signed in, sent a print, borrowed something or was on one of the semester's projects. Idle is members with dues who did none of them.${activeSince}`}
+        terms={stats.terms}
+        rows={active.terms}
+        empty={(r) => !r.signedIn && r.printed === 0 && r.borrowed === 0 && r.onProject === 0}
+        columns={[
+          { label: 'Active', value: (r) => orDash(r.active, count) },
+          { label: 'Signed in', value: (r) => orDash(r.signedIn, count) },
+          { label: 'Printed', value: (r) => count(r.printed) },
+          { label: 'Borrowed', value: (r) => count(r.borrowed) },
+          { label: 'On a project', value: (r) => count(r.onProject) },
+          { label: 'Members idle', value: (r) => orDash(r.idle, count) },
+        ]}
+      />
+      <TermTable
+        caption="RETENTION"
+        helpLabel="About retention"
+        help="Of each semester's members, how many were members again the next semester (summer skipped) and a year on. A year's dues cover both semesters, so yearly payers always stay into the second. The latest figures keep rising until the semester running now ends."
+        terms={stats.terms}
+        rows={stats.members.retention}
+        empty={(r) => r.members === null}
+        columns={[
+          { label: 'Members', value: (r) => orDash(r.members, count) },
+          { label: 'Next semester', value: (r) => kept(r.keptNext, r.members) },
+          { label: 'A year on', value: (r) => kept(r.keptYear, r.members) },
+          { label: 'New', value: (r) => orDash(r.new, count) },
+          { label: 'New, next semester', value: (r) => kept(r.newKeptNext, r.new) },
         ]}
       />
     </>
@@ -112,6 +156,7 @@ export function LabTab({ stats }: Props) {
           { label: 'Closed at curfew', value: (r) => orDash(r.closedByCurfew, count) },
         ]}
       />
+      <LabWeek week={stats.lab.week} since={stats.lab.since} />
     </>
   )
 }
@@ -198,11 +243,14 @@ export function PrintingTab({ stats }: Props) {
   const now = rows[last]!
   const grams = (g: number) => `${count(g)} g`
 
+  const rejectedShare = (r: (typeof rows)[number]) => share(r.rejected, r.done + r.rejected)
+
   const figures: Figure[] = [
     { label: 'PRINTS DONE', value: count(now.done), before: before(rows, (r) => r.done, count) },
     { label: 'FILAMENT', value: grams(now.grams), before: before(rows, (r) => r.grams, grams) },
     { label: 'MEMBERS PRINTING', value: count(now.members) },
     { label: 'MEDIAN TURNAROUND', value: orDash(now.medianTurnaroundHours, hours) },
+    { label: 'REJECTED', value: rejectedShare(now) },
     { label: 'NEWLY TRAINED', value: count(now.trained) },
   ]
 
@@ -212,7 +260,7 @@ export function PrintingTab({ stats }: Props) {
       <TermTable
         caption="BY SEMESTER"
         helpLabel="About printing by semester"
-        help="Requests count when submitted; done and rejected count when an officer settled them. Turnaround runs from submission to done. Print time is the slicer's estimate, so prints that weren't sliced here have none."
+        help="Requests count when submitted; done and rejected count when an officer settled them. Stopped is rejected after it was on a printer: failed or cancelled. Turnaround runs from submission to done. Print time is the slicer's estimate, so prints that weren't sliced here have none."
         terms={stats.terms}
         rows={rows}
         empty={(r) => r.submitted === 0 && r.done === 0 && r.rejected === 0 && r.trained === 0}
@@ -221,14 +269,17 @@ export function PrintingTab({ stats }: Props) {
           { label: 'Members', value: (r) => count(r.members) },
           { label: 'Done', value: (r) => count(r.done) },
           { label: 'Rejected', value: (r) => count(r.rejected) },
+          { label: 'Stopped', value: (r) => count(r.stopped) },
+          { label: 'Rejected %', value: rejectedShare },
           { label: 'Filament', value: (r) => grams(r.grams) },
           { label: 'Print time', value: (r) => orDash(r.printHours, hours) },
           { label: 'Turnaround', value: (r) => orDash(r.medianTurnaroundHours, hours) },
           { label: 'Trained', value: (r) => count(r.trained) },
         ]}
       />
-      <Link to="/dashboard/officer/print/usage" className={link}>
-        FILAMENT BY DAY AND PROJECT →
+      <RecentRejections rejections={stats.printing.recentRejections} />
+      <Link to="/dashboard/officer/statistics/filament" className={link}>
+        FILAMENT BY DAY, PROJECT AND MATERIAL →
       </Link>
     </>
   )
@@ -320,6 +371,142 @@ export function ActivityTab({ stats }: Props) {
           { label: 'Contact messages', value: (r) => count(r.contactMessages) },
         ]}
       />
+      <ProjectHealth projects={stats.activity.projects} />
     </>
+  )
+}
+
+/** The latest rejected prints and the officer's reason for each. */
+function RecentRejections({ rejections }: { rejections: ApiStatistics['printing']['recentRejections'] }) {
+  const id = useId()
+  return (
+    <section aria-labelledby={id} className="mb-8 max-w-[44rem]">
+      <h2 id={id} className={sectionLabel}>
+        LATEST REJECTIONS
+      </h2>
+      {rejections.length === 0 ? (
+        <p className="text-dim text-[13px]">Nothing rejected yet.</p>
+      ) : (
+        <ul className="border-rule divide-rule divide-y border text-[13px]">
+          {rejections.map((r) => (
+            <li key={r.id} className="px-4 py-2.5">
+              <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <span className="font-medium wrap-anywhere">{r.fileName}</span>
+                <span className="text-faint font-mono text-[10px] tracking-[0.12em]">
+                  {r.stopped ? 'STOPPED' : 'DECLINED'} · {shortDate(r.settledAt).toUpperCase()}
+                  {r.project ? ` · ${r.project.toUpperCase()}` : ''}
+                </span>
+              </p>
+              <p className={`mt-1 text-pretty ${r.note ? 'text-dim' : 'text-faint'}`}>
+                {r.note ?? 'No reason given.'}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+/**
+ * Each choice question's answers among the members of the last few semesters, and among
+ * everyone who has answered. The questions are the survey's own, so this says nothing about
+ * what they ask.
+ */
+export function SurveyTab({ stats }: Props) {
+  const { questions, terms } = stats.survey
+  const last = stats.terms.length - 1
+  const columns = terms.map((i) => ({ term: stats.terms[i]!, current: i === last }))
+
+  return (
+    <>
+      <p className="text-dim mb-6 max-w-[44rem] text-[13px] leading-[1.6] text-pretty">
+        Each semester&rsquo;s members, by what they answer today.{' '}
+        <Link to="/dashboard/officer/survey" className={link}>
+          EVERY ANSWER →
+        </Link>
+      </p>
+      {questions.length === 0 ? (
+        <p className="border-rule bg-base-200 text-dim border p-5 text-[13px]">
+          No choice questions on the survey.
+        </p>
+      ) : (
+        questions.map((question) => (
+          <SurveyQuestion key={question.id} question={question} columns={columns} />
+        ))
+      )}
+    </>
+  )
+}
+
+function SurveyQuestion({
+  question,
+  columns,
+}: {
+  question: ApiSurveyBreakdown
+  columns: { term: ApiStatsTerm; current: boolean }[]
+}) {
+  const id = useId()
+  const all = [...question.terms, question.everyone]
+  const pinned = 'bg-base-100 sticky left-0 z-[1]'
+
+  return (
+    <section aria-labelledby={id} className="mb-8 max-w-[52rem]">
+      <h2 id={id} className="mb-3 flex items-center gap-1.5 text-[15px] leading-[1.4] font-semibold text-pretty">
+        {question.prompt}
+        {question.multi && (
+          <InfoTip label="About this question's shares">
+            Members could pick more than one, so a column can add up past 100%.
+          </InfoTip>
+        )}
+      </h2>
+      {question.everyone.answered === 0 ? (
+        <p className="text-dim text-[13px]">Nobody has answered this yet.</p>
+      ) : (
+        <div className="border-rule overflow-x-auto border">
+          <table className="table-sm table w-full text-[13px]">
+            <thead>
+              <tr>
+                <th scope="col" className={pinned}>
+                  Answer
+                </th>
+                {columns.map(({ term, current }) => (
+                  <th key={`${term.year}-${term.season}`} scope="col" className="text-right whitespace-nowrap">
+                    {termName(term, current)}
+                  </th>
+                ))}
+                <th scope="col" className="text-right">
+                  Everyone
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {question.options.map((option, n) => (
+                <tr key={option.id}>
+                  <th scope="row" className={`${pinned} max-w-[16rem] font-medium wrap-break-word`}>
+                    {option.label}
+                  </th>
+                  {all.map((column, c) => (
+                    <td key={c} className="text-right whitespace-nowrap tabular-nums">
+                      {share(column.counts[n]!, column.answered)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+              <tr className="text-dim">
+                <th scope="row" className={`${pinned} font-normal`}>
+                  Answered
+                </th>
+                {all.map((column, c) => (
+                  <td key={c} className="text-right tabular-nums">
+                    {count(column.answered)}
+                  </td>
+                ))}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   )
 }

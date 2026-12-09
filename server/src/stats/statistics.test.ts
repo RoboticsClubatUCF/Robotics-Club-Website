@@ -5,7 +5,18 @@ import { prisma } from '../core/db.js'
 import { env } from '../core/env.js'
 import { Season, UserRole } from '../generated/prisma/enums.js'
 import { clearCalendarCache } from '../membership/semester.js'
-import { TERMS_SHOWN, bucket, overlapHours, statistics, termWindows } from './statistics.js'
+import {
+  type Coverage,
+  TERMS_SHOWN,
+  bucket,
+  overlapHours,
+  retention,
+  statistics,
+  tally,
+  termWindows,
+  weekGrid,
+} from './statistics.js'
+import { forgetVisits, noteVisit } from './termVisits.js'
 
 /**
  * The statistics desk reads the whole database, so nothing here asserts a count. Each case
@@ -21,6 +32,7 @@ const clearRows = async () => {
     where: { sponsor: { name: { startsWith: PREFIX } } },
   })
   await prisma.sponsor.deleteMany({ where: { name: { startsWith: PREFIX } } })
+  await prisma.project.deleteMany({ where: { slug: { startsWith: PREFIX } } })
   await prisma.labSession.deleteMany({
     where: { openedBy: { email: { startsWith: PREFIX } } },
   })
@@ -28,6 +40,7 @@ const clearRows = async () => {
 }
 
 let officerId = ''
+let memberId = ''
 let officerCookie = ''
 let memberCookie = ''
 
@@ -50,6 +63,7 @@ beforeEach(async () => {
     ),
   )
   officerId = officer!.id
+  memberId = member!.id
   officerCookie = `${env.SESSION_COOKIE_NAME}=${(await createSession(officer!.id)).token}`
   memberCookie = `${env.SESSION_COOKIE_NAME}=${(await createSession(member!.id)).token}`
 })
@@ -57,6 +71,7 @@ beforeEach(async () => {
 afterEach(() => {
   vi.unstubAllGlobals()
   clearCalendarCache()
+  forgetVisits()
 })
 
 afterAll(async () => {
@@ -179,5 +194,170 @@ describe('the figures', () => {
 
     const after = await statistics(now)
     expect(after.members.terms[last]!.signups - before.members.terms[last]!.signups).toBe(1)
+  })
+})
+
+describe('retention', () => {
+  // Fall, spring, summer, fall: the summer is never known, and a year on from fall is fall.
+  const windows = [
+    { year: 2030, season: Season.FALL },
+    { year: 2031, season: Season.SPRING },
+    { year: 2031, season: Season.SUMMER },
+    { year: 2031, season: Season.FALL },
+  ].map((t, i) => ({
+    ...t,
+    from: new Date(Date.UTC(2030, 7 + i * 4, 1)),
+    to: new Date(Date.UTC(2030, 11 + i * 4, 1)),
+  }))
+  const set = (...ids: string[]) => new Set(ids)
+  const members = [set('a', 'b', 'c', 'd'), set('a', 'b', 'e'), null, set('a', 'e', 'f')]
+  const cov: Coverage = { since: windows[0]!.from, paid: members, granted: members.map(() => set()), members }
+
+  it('follows each semester into the next paid one, skipping summer, and a year on', () => {
+    const rows = retention(windows, cov)
+    expect(rows[0]).toEqual({ members: 4, keptNext: 2, keptYear: 1, new: null, newKeptNext: null })
+    // e is new in spring and stays into fall.
+    expect(rows[1]).toEqual({ members: 3, keptNext: 2, keptYear: null, new: 1, newKeptNext: 1 })
+    expect(rows[2]!.members).toBeNull()
+    expect(rows[3]).toEqual({ members: 3, keptNext: null, keptYear: null, new: 1, newKeptNext: null })
+  })
+})
+
+describe('the lab week', () => {
+  it('spreads an opening over the campus hours it covered', () => {
+    // Monday 2 June 2031, 6:30 to 8:00 pm in Orlando (EDT, UTC-4).
+    const openedAt = new Date('2031-06-02T22:30:00Z')
+    const closedAt = new Date('2031-06-03T00:00:00Z')
+    const from = new Date('2031-06-02T00:00:00Z')
+    const to = new Date('2031-06-16T00:00:00Z')
+    const grid = weekGrid([{ openedAt, closedAt }], from, to, to)
+
+    // Two of every hour of the week in a fortnight.
+    expect(grid.slots.flat().every((n) => n === 2)).toBe(true)
+    expect(grid.hours[0]![18]).toBe(0.5)
+    expect(grid.hours[0]![19]).toBe(1)
+    expect(grid.hours.flat().reduce((a, b) => a + b, 0)).toBe(1.5)
+  })
+
+  it('clips an opening to the stretch asked about', () => {
+    const grid = weekGrid(
+      [{ openedAt: new Date('2031-06-02T12:00:00Z'), closedAt: new Date('2031-06-02T16:00:00Z') }],
+      new Date('2031-06-02T14:00:00Z'),
+      new Date('2031-06-02T15:00:00Z'),
+      new Date('2031-06-03T00:00:00Z'),
+    )
+    expect(grid.hours.flat().reduce((a, b) => a + b, 0)).toBe(1)
+  })
+
+  it('counts each hour of the week as often as the range holds it', () => {
+    // Tuesday 6 pm (EST) to the Wednesday three weeks later: four Tuesday 6 pm hours, not three.
+    const grid = weekGrid([], new Date('2031-11-18T23:00:00Z'), new Date('2031-12-10T23:00:00Z'), new Date())
+    expect(grid.slots[1]![18]).toBe(4)
+    expect(grid.slots[0]![18]).toBe(3)
+  })
+})
+
+describe('the survey tally', () => {
+  it('counts answers among the people asked about only', () => {
+    const options = [{ id: 'x' }, { id: 'y' }]
+    const picks = new Map([
+      ['a', ['x']],
+      ['b', ['x', 'y']],
+      ['c', []],
+      ['d', ['y']],
+    ])
+    expect(tally(options, picks, ['a', 'b', 'c', 'z'])).toEqual({ answered: 3, counts: [2, 1] })
+  })
+})
+
+describe('the new figures', () => {
+  const term = async (now: Date) => {
+    const w = (await termWindows(now)).at(-1)!
+    return { termYear: w.year, termSeason: w.season }
+  }
+
+  it('counts a sign-in once per semester, and a print, towards active members', async () => {
+    const now = new Date()
+    // Someone else's visit first, so the sign-in log is known before the count is taken.
+    await noteVisit(memberId, new Date(now.getTime() - 120_000))
+    const before = await statistics(now)
+    const was = before.members.active.terms.at(-1)!
+
+    await noteVisit(officerId, new Date(now.getTime() - 60_000))
+    await noteVisit(officerId, new Date(now.getTime() - 30_000))
+    expect(await prisma.termVisit.count({ where: { userId: officerId } })).toBe(1)
+
+    await prisma.printRequest.create({
+      data: {
+        userId: officerId,
+        fileName: `${PREFIX}part.stl`,
+        fileSize: 1,
+        submittedAt: new Date(now.getTime() - 60_000),
+        ...(await term(now)),
+      },
+    })
+
+    const is = (await statistics(now)).members.active.terms.at(-1)!
+    expect(is.signedIn! - was.signedIn!).toBe(1)
+    expect(is.printed - was.printed).toBe(1)
+    // The same person both times, so one more active member, not two.
+    expect(is.active! - was.active!).toBe(1)
+  })
+
+  it('records a visit from GET /api/auth/me', async () => {
+    const response = await app.request('/api/auth/me', { headers: { cookie: officerCookie } })
+    expect(response.status).toBe(200)
+    await vi.waitFor(async () => {
+      expect(await prisma.termVisit.count({ where: { userId: officerId } })).toBe(1)
+    })
+  })
+
+  it('tells a stopped print from a declined one, and lists it with its reason', async () => {
+    const now = new Date()
+    const before = await statistics(now)
+    const was = before.printing.terms.at(-1)!
+    const at = new Date(now.getTime() - 1000)
+    const base = {
+      userId: officerId,
+      fileSize: 1,
+      status: 'REJECTED' as const,
+      submittedAt: at,
+      settledAt: at,
+      ...(await term(now)),
+    }
+    await prisma.printRequest.create({ data: { ...base, fileName: `${PREFIX}declined.stl` } })
+    const stopped = await prisma.printRequest.create({
+      data: { ...base, fileName: `${PREFIX}stopped.stl`, startedAt: at, officerNote: 'Spaghetti' },
+    })
+
+    const after = await statistics(now)
+    const is = after.printing.terms.at(-1)!
+    expect(is.rejected - was.rejected).toBe(2)
+    expect(is.stopped - was.stopped).toBe(1)
+    expect(after.printing.recentRejections).toContainEqual(
+      expect.objectContaining({ id: stopped.id, stopped: true, note: 'Spaghetti' }),
+    )
+  })
+
+  it("reports a project's lead, members and events this semester", async () => {
+    const now = new Date()
+    const project = await prisma.project.create({
+      data: { slug: `${PREFIX}rover`, title: `${PREFIX}rover`, ...(await term(now)) },
+    })
+    await prisma.projectMember.create({
+      data: { projectId: project.id, userId: officerId, rank: 'PROJECT_LEAD' },
+    })
+    await prisma.event.create({
+      data: {
+        slug: `${PREFIX}demo`,
+        title: `${PREFIX}demo`,
+        projectId: project.id,
+        published: true,
+        startsAt: new Date(now.getTime() - 3_600_000),
+      },
+    })
+
+    const row = (await statistics(now)).activity.projects.find((p) => p.id === project.id)
+    expect(row).toMatchObject({ leads: 1, members: 1, events: 1, meetings: 0, prints: 0 })
   })
 })

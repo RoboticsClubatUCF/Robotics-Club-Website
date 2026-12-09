@@ -185,6 +185,7 @@ model User {
   labOpened            LabSession[]            @relation("labOpened")
   labClosed            LabSession[]            @relation("labClosed")
   sponsorContributions SponsorContribution[]   @relation("sponsorContributions")
+  termVisits           TermVisit[]
   documentsAuthored    ProjectDocumentAuthor[]
   slicerProfiles       SlicerProfile[]
   slicerTraining       SlicerTraining?
@@ -2405,6 +2406,22 @@ model LabSession {
   @@index([openedAt])
   @@index([closedAt])
   @@map("lab_sessions")
+}
+
+/// Who used the site signed in, by semester: one row per person per term, written the first time
+/// `GET /api/auth/me` sees them in it (`stats/termVisits.ts`). The statistics desk's active
+/// members count these. Sessions are deleted when they lapse, so they keep no history of their own.
+model TermVisit {
+  userId String @map("user_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  termYear   Int    @map("term_year")
+  termSeason Season @map("term_season")
+  firstAt    DateTime @map("first_at")
+
+  @@id([userId, termYear, termSeason])
+  @@index([termYear, termSeason])
+  @@map("term_visits")
 }
 
 // ------------------------------------------------------------ member survey

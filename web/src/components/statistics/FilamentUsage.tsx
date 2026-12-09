@@ -1,19 +1,12 @@
 import { useRef, useState } from 'react'
-import { useOutletContext } from 'react-router'
-import { SubNav } from '../../components/dashboard/SubNav'
-import { PRINT_QUEUE_PAGES } from '../../lib/dashboard/subPages'
-import type { DashboardContext } from '../../components/dashboard/DashboardLayout'
-import { DuesLocked } from '../../components/dashboard/DuesLocked'
-import { OfficerOnly } from '../../components/dashboard/OfficerOnly'
-import { UsageBreakdown } from '../../components/dashboard/UsageBreakdown'
-import { UsageChart } from '../../components/dashboard/UsageChart'
-import { FilterChips } from '../../components/shared/FilterChips'
-import { FormEyebrow, FormHeading, FormPanel } from '../../components/shared/formChrome'
-import { smallQuietButton } from '../../components/slicer/slicerChrome'
+import { UsageBreakdown } from '../dashboard/UsageBreakdown'
+import { UsageChart } from '../dashboard/UsageChart'
+import { FilterChips } from '../shared/FilterChips'
+import { FormPanel } from '../shared/formChrome'
+import { smallQuietButton } from '../slicer/slicerChrome'
 import type { ApiPrintUsageDesk } from '../../lib/api/api'
 import { useApi } from '../../lib/api/useApi'
-import { isOfficer } from '../../lib/auth/session'
-import { duesLocked, termLabel } from '../../lib/dues/dues'
+import { termLabel } from '../../lib/dues/dues'
 import { longDate } from '../../lib/format/formats'
 import { grams } from '../../lib/printing'
 import {
@@ -29,15 +22,13 @@ import {
 import type { UsageBucket, UsageScale, UsageShow } from '../../lib/printUsage'
 
 /**
- * How much filament the club has gone through: grams on finished filament prints, by the day an
+ * The statistics desk's FILAMENT tab: how much filament the club has gone through: grams on finished filament prints, by the day an
  * officer marked them done, personal and project together. Resin isn't counted.
  *
  * The presets fill in FROM and TO, and changing either makes the range custom. The columns are
  * days, weeks, months or years, whichever suits the range's length. SHOW and FILAMENT narrow
  * everything under them, the totals by project or filament included.
  */
-
-const EYEBROW = '/ MANAGE · PRINT QUEUE · FILAMENT USAGE'
 
 type Preset = 'this' | 'last' | 'all'
 
@@ -58,18 +49,6 @@ const caption =
 
 const selectField =
   'select border-rule bg-base-200 h-11 min-h-11 w-auto max-w-[16rem] py-0 text-[13px] wide:h-8 wide:min-h-8'
-
-export function OfficerPrintUsagePage() {
-  const { user, membership } = useOutletContext<DashboardContext>()
-
-  if (duesLocked(membership, user.role)) return <DuesLocked eyebrow={EYEBROW} />
-  if (!isOfficer(user.role)) {
-    return (
-      <OfficerOnly eyebrow={EYEBROW} why="The print records are kept by the officers who run the printers." />
-    )
-  }
-  return <Usage />
-}
 
 /**
  * The range as dates, its name over the figures ("Fall 2026 so far") and in the empty state's
@@ -105,8 +84,8 @@ function resolve(
     : { from: now, to: now, label: 'All time', phrase: 'yet' }
 }
 
-/** Its own component so the fetch only happens past the gates above. */
-function Usage() {
+/** Its own read, apart from the desk's, so it fetches only past the desk's gates. */
+export function FilamentUsage() {
   const usage = useApi<ApiPrintUsageDesk>('/officer/print-usage')
   const [range, setRange] = useState<Range>({ kind: 'this' })
   const [show, setShow] = useState<UsageShow>('all')
@@ -140,10 +119,6 @@ function Usage() {
 
   return (
     <>
-      <FormEyebrow>{EYEBROW}</FormEyebrow>
-      <FormHeading>Filament usage.</FormHeading>
-      <SubNav label="Print queue pages" pages={PRINT_QUEUE_PAGES} />
-
       <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-3">
         <FilterChips<Preset | 'custom'>
           options={PRESETS}

@@ -1036,10 +1036,6 @@ describe('the desk’s other pages', () => {
       'href',
       '/dashboard/officer/print/profiles',
     )
-    expect(screen.getByRole('link', { name: 'FILAMENT USAGE' })).toHaveAttribute(
-      'href',
-      '/dashboard/officer/print/usage',
-    )
     expect(screen.getByRole('link', { name: 'OPERATORS' })).toHaveAttribute(
       'href',
       '/dashboard/officer/print/operators',

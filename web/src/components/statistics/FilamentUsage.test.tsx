@@ -5,7 +5,7 @@ import type { DashboardContext } from '../../components/dashboard/DashboardLayou
 import type { ApiPrintUsage, ApiPrintUsageDesk, ApiTerm, UserRole } from '../../lib/api/api'
 import { toDateInput } from '../../lib/printUsage'
 import { stubFetch, stubFetchNetworkError, stubFetchPending } from '../../test/stubFetch'
-import { OfficerPrintUsagePage } from './OfficerPrintUsagePage'
+import { FilamentUsage } from './FilamentUsage'
 
 /** The filament graph: the numbers it adds up, the readout, and the states around the fetch. */
 
@@ -58,7 +58,7 @@ const renderPage = (dashboard = context()) =>
     <MemoryRouter>
       <Routes>
         <Route element={<Outlet context={dashboard} />}>
-          <Route path="/" element={<OfficerPrintUsagePage />} />
+          <Route path="/" element={<FilamentUsage />} />
         </Route>
       </Routes>
     </MemoryRouter>,
@@ -337,14 +337,5 @@ describe('the filament graph', () => {
     renderPage()
 
     expect(await screen.findByText(/couldn't load the filament usage/i)).toBeInTheDocument()
-  })
-
-  it('turns away somebody who is not on the board, without asking the server', async () => {
-    const stub = stubFetch({ '/officer/print-usage': desk() })
-    vi.stubGlobal('fetch', stub)
-    renderPage(context('MEMBER'))
-
-    expect(await screen.findByText(/this desk belongs to the officers/i)).toBeInTheDocument()
-    expect(stub).not.toHaveBeenCalled()
   })
 })

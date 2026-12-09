@@ -5,6 +5,7 @@ import { DuesLocked } from '../../components/dashboard/DuesLocked'
 import { OfficerOnly } from '../../components/dashboard/OfficerOnly'
 import { SubNav } from '../../components/dashboard/SubNav'
 import { SubPage } from '../../components/dashboard/SubPage'
+import { FilamentUsage } from '../../components/statistics/FilamentUsage'
 import {
   ActivityTab,
   BorrowingTab,
@@ -12,6 +13,7 @@ import {
   MembershipTab,
   MoneyTab,
   PrintingTab,
+  SurveyTab,
 } from '../../components/statistics/StatisticsTabs'
 import { FormEyebrow, FormHeading, secondaryClass } from '../../components/shared/formChrome'
 import type { ApiStatistics } from '../../lib/api/api'
@@ -22,17 +24,20 @@ import { duesLocked } from '../../lib/dues/dues'
 
 /**
  * `/dashboard/officer/statistics/<tab>`: what the club did, semester by semester. One read for
- * every tab, all kept mounted, so switching tabs doesn't fetch again.
+ * every tab but FILAMENT, which has its own; all are kept mounted, so switching tabs doesn't
+ * fetch again.
  */
-type Part = 'members' | 'lab' | 'money' | 'printing' | 'borrowing' | 'activity'
+type Part = 'members' | 'lab' | 'money' | 'printing' | 'filament' | 'borrowing' | 'activity' | 'survey'
 
 const LABEL: Record<Part, string> = {
   members: 'MEMBERSHIP',
   lab: 'LAB HOURS',
   money: 'MONEY',
   printing: 'PRINTING',
+  filament: 'FILAMENT',
   borrowing: 'BORROWING',
   activity: 'ACTIVITY',
+  survey: 'SURVEY',
 }
 
 const eyebrow = (part: Part) => `/ MANAGE · STATISTICS · ${LABEL[part]}`
@@ -63,23 +68,28 @@ function Statistics({ part }: { part: Part }) {
           setAttempt((n) => n + 1)
         }}
       />
+      <SubPage shown={part === 'filament'}>
+        <FilamentUsage />
+      </SubPage>
     </>
   )
 }
 
 function Desk({ part, onRetry }: { part: Part; onRetry: () => void }) {
   const stats = useApi<ApiStatistics>('/officer/statistics')
+  // FILAMENT doesn't use this read, so its waiting and failing aren't shown there.
+  const own = part !== 'filament'
 
   return (
     <>
-      {stats.status === 'loading' && (
+      {own && stats.status === 'loading' && (
         <div role="status" aria-busy="true" aria-label="Loading statistics">
           <div className="skeleton mb-8 h-28 w-full" />
           <div className="skeleton h-64 w-full" />
         </div>
       )}
 
-      {stats.status === 'error' && (
+      {own && stats.status === 'error' && (
         <div role="alert" className="border-rule bg-base-200 border p-5">
           <p className="text-dim mb-4 text-[13px]">
             {stats.code === 0 ? "Couldn't reach the server." : "Couldn't load the statistics."}
@@ -109,6 +119,9 @@ function Desk({ part, onRetry }: { part: Part; onRetry: () => void }) {
           </SubPage>
           <SubPage shown={part === 'activity'}>
             <ActivityTab stats={stats.data} />
+          </SubPage>
+          <SubPage shown={part === 'survey'}>
+            <SurveyTab stats={stats.data} />
           </SubPage>
         </>
       )}

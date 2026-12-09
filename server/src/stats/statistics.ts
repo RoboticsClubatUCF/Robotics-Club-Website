@@ -5,10 +5,13 @@ import {
   PrintCreditKind,
   PrintCreditStatus,
   PrintRequestStatus,
+  ProjectMemberRank,
   Season,
+  SurveyQuestionKind,
 } from '../generated/prisma/enums.js'
 import { CAMPUS_ZONE } from '../lab/labStatus.js'
 import { PAID_SEASONS, currentTerm, getTerm, termBefore } from '../membership/semester.js'
+import { expandMeetings, meetingProjectSelect } from '../projects/meetings.js'
 
 /**
  * The officers' statistics desk: what the club did, semester by semester.
@@ -95,32 +98,45 @@ const earliest = (dates: (Date | null)[]) =>
 // ------------------------------------------------------------------ members
 
 /**
- * Members counts paid and granted dues covering the semester, by the payment rows: a payment
- * covers every term from its own through the one its `coversThrough` reaches into. Summer isn't
- * charged for, so its membership figures are null rather than a misleading zero. A free-window
- * claim writes no payment and isn't counted.
+ * Who was a member in each semester, by the payment rows: a payment covers every term from its
+ * own through the one its `coversThrough` reaches into. Summer isn't charged for, and nothing
+ * before the first payment row is known, so those semesters are null rather than an empty set.
+ * A free-window claim writes no payment and isn't counted.
  */
-async function members(windows: Window[], now: Date) {
-  const since = windows[0]!.from
-  const [signups, payments, standing, accounts] = await Promise.all([
-    prisma.user.findMany({ where: { createdAt: { gte: since } }, select: { createdAt: true } }),
-    prisma.duesPayment.findMany({
-      where: { status: DuesPaymentStatus.SUCCEEDED },
-      select: {
-        userId: true,
-        termYear: true,
-        termSeason: true,
-        coversThrough: true,
-        amountCents: true,
-        paidAt: true,
-        createdAt: true,
-      },
-    }),
-    prisma.user.count({ where: { duesPaidThrough: { gte: now } } }),
-    prisma.user.count(),
-  ])
+export interface Coverage {
+  since: Date | null
+  paid: (Set<string> | null)[]
+  granted: (Set<string> | null)[]
+  /** Paid and granted together. */
+  members: (Set<string> | null)[]
+}
 
-  const coveredBy = (w: Window) => {
+const paidSeason = (w: Window) => (PAID_SEASONS as readonly Season[]).includes(w.season)
+
+/** The nearest paid semester before (`step` -1) or after (+1) window `i`, or -1. */
+function paidNeighbour(windows: Window[], i: number, step: 1 | -1): number {
+  let j = i + step
+  while (j >= 0 && j < windows.length && !paidSeason(windows[j]!)) j += step
+  return j >= 0 && j < windows.length ? j : -1
+}
+
+async function coverage(windows: Window[]): Promise<Coverage> {
+  const payments = await prisma.duesPayment.findMany({
+    where: { status: DuesPaymentStatus.SUCCEEDED },
+    select: {
+      userId: true,
+      termYear: true,
+      termSeason: true,
+      coversThrough: true,
+      amountCents: true,
+      paidAt: true,
+      createdAt: true,
+    },
+  })
+  const since = earliest(payments.map((p) => p.paidAt ?? p.createdAt))
+
+  const sets = windows.map((w) => {
+    if (!paidSeason(w) || before(w, since)) return null
     const paid = new Set<string>()
     const granted = new Set<string>()
     for (const p of payments) {
@@ -131,37 +147,129 @@ async function members(windows: Window[], now: Date) {
     }
     for (const id of paid) granted.delete(id)
     return { paid, granted }
-  }
+  })
 
-  const covered = windows.map(coveredBy)
-  const paidSeason = (w: Window) => (PAID_SEASONS as readonly Season[]).includes(w.season)
-  const duesSince = earliest(payments.map((p) => p.paidAt ?? p.createdAt))
-  const known = (w: Window) => paidSeason(w) && !before(w, duesSince)
+  return {
+    since,
+    paid: sets.map((s) => s?.paid ?? null),
+    granted: sets.map((s) => s?.granted ?? null),
+    members: sets.map((s) => (s ? new Set([...s.paid, ...s.granted]) : null)),
+  }
+}
+
+const overlap = (a: Iterable<string>, b: Set<string>) => {
+  let n = 0
+  for (const id of a) if (b.has(id)) n++
+  return n
+}
+
+async function members(windows: Window[], now: Date, cov: Coverage) {
+  const since = windows[0]!.from
+  const [signups, standing, accounts] = await Promise.all([
+    prisma.user.findMany({ where: { createdAt: { gte: since } }, select: { createdAt: true } }),
+    prisma.user.count({ where: { duesPaidThrough: { gte: now } } }),
+    prisma.user.count(),
+  ])
 
   const rows = windows.map((w, i) => {
     const signedUp = signups.filter((u) => bucket([w], u.createdAt) === 0).length
-    if (!known(w)) {
+    const all = cov.members[i]
+    if (!all) {
       return { signups: signedUp, members: null, paid: null, granted: null, returning: null, new: null }
     }
-    const { paid, granted } = covered[i]!
-    const all = new Set([...paid, ...granted])
-    // The paid semester before this one, skipping summer. Unknown makes new and returning unknown.
-    let j = i - 1
-    while (j >= 0 && !paidSeason(windows[j]!)) j--
-    const prior =
-      j >= 0 && known(windows[j]!) ? new Set([...covered[j]!.paid, ...covered[j]!.granted]) : null
-    const returning = prior ? [...all].filter((id) => prior.has(id)).length : null
+    // Unknown the semester before makes new and returning unknown.
+    const j = paidNeighbour(windows, i, -1)
+    const prior = j >= 0 ? cov.members[j] : null
+    const returning = prior ? overlap(all, prior) : null
     return {
       signups: signedUp,
       members: all.size,
-      paid: paid.size,
-      granted: granted.size,
+      paid: cov.paid[i]!.size,
+      granted: cov.granted[i]!.size,
       returning,
       new: returning === null ? null : all.size - returning,
     }
   })
 
-  return { since: duesSince, now: { inGoodStanding: standing, accounts }, terms: rows }
+  return { since: cov.since, now: { inGoodStanding: standing, accounts }, terms: rows }
+}
+
+/**
+ * Of each semester's members, how many were members again the next paid semester and the same
+ * semester a year on, and the same for its new members alone. A year's dues cover both
+ * semesters, so a yearly payer always counts as kept into the second. The semester running now
+ * is still filling, so the one before it reads low until this one ends.
+ */
+export function retention(windows: Window[], cov: Coverage) {
+  return windows.map((_, i) => {
+    const here = cov.members[i]
+    if (!here) return { members: null, keptNext: null, keptYear: null, new: null, newKeptNext: null }
+    const j = paidNeighbour(windows, i, -1)
+    const prior = j >= 0 ? cov.members[j] : null
+    const fresh = prior ? [...here].filter((id) => !prior.has(id)) : null
+    const k = paidNeighbour(windows, i, 1)
+    const next = k >= 0 ? cov.members[k] : null
+    const yearOn = i + 3 < windows.length ? cov.members[i + 3] : null
+    return {
+      members: here.size,
+      keptNext: next ? overlap(here, next) : null,
+      keptYear: yearOn ? overlap(here, yearOn) : null,
+      new: fresh ? fresh.length : null,
+      newKeptNext: fresh && next ? overlap(fresh, next) : null,
+    }
+  })
+}
+
+/**
+ * Who used the club each semester. Printing (by submission), borrowing (by checkout) and being on
+ * one of the semester's projects are known throughout. Signing in is known only from the first
+ * `TermVisit`, so before then it, the union and the idle count are null.
+ */
+async function active(windows: Window[], cov: Coverage) {
+  const since = windows[0]!.from
+  const firstYear = windows[0]!.year
+  const [visits, first, prints, loans, seats] = await Promise.all([
+    prisma.termVisit.findMany({
+      where: { termYear: { gte: firstYear } },
+      select: { userId: true, termYear: true, termSeason: true },
+    }),
+    prisma.termVisit.findFirst({ orderBy: { firstAt: 'asc' }, select: { firstAt: true } }),
+    prisma.printRequest.findMany({
+      where: { submittedAt: { gte: since }, status: { not: PrintRequestStatus.DRAFT } },
+      select: { userId: true, submittedAt: true },
+    }),
+    prisma.equipmentLoan.findMany({
+      where: { checkedOutAt: { gte: since } },
+      select: { userId: true, checkedOutAt: true },
+    }),
+    prisma.projectMember.findMany({
+      where: { project: { termYear: { gte: firstYear } } },
+      select: { userId: true, project: { select: { termYear: true, termSeason: true } } },
+    }),
+  ])
+  const visitsSince = first?.firstAt ?? null
+  const sameTerm = (w: Window, t: { termYear: number; termSeason: Season }) =>
+    t.termYear === w.year && t.termSeason === w.season
+
+  const terms = windows.map((w, i) => {
+    const printed = new Set(prints.filter((p) => bucket([w], p.submittedAt) === 0).map((p) => p.userId))
+    const borrowed = new Set(loans.filter((l) => bucket([w], l.checkedOutAt) === 0).map((l) => l.userId))
+    const onProject = new Set(seats.filter((s) => sameTerm(w, s.project)).map((s) => s.userId))
+    const known = !before(w, visitsSince)
+    const signedIn = known ? new Set(visits.filter((v) => sameTerm(w, v)).map((v) => v.userId)) : null
+    const all = signedIn ? new Set([...signedIn, ...printed, ...borrowed, ...onProject]) : null
+    const memberSet = cov.members[i]
+    return {
+      signedIn: signedIn?.size ?? null,
+      printed: printed.size,
+      borrowed: borrowed.size,
+      onProject: onProject.size,
+      active: all?.size ?? null,
+      idle: all && memberSet ? memberSet.size - overlap(memberSet, all) : null,
+    }
+  })
+
+  return { since: visitsSince, terms }
 }
 
 // ---------------------------------------------------------------------- lab
@@ -211,12 +319,71 @@ async function lab(windows: Window[], now: Date) {
     }
   })
 
+  // The current semester and the one before it, each from no earlier than the log's start.
+  const last = windows.length - 1
+  const span = (w: Window | undefined, to: Date) => {
+    if (!w || !since || w.to < since) return null
+    return weekGrid(all, w.from < since ? since : w.from, to, now)
+  }
+
   return {
     since,
     open: sessions.some((s) => s.closedAt === null),
     allTimeHours: round1(allHours),
     terms,
+    week: {
+      current: span(windows[last], now),
+      last: span(windows[last - 1], windows[last - 1]?.to ?? now),
+      allTime: since ? weekGrid(all, since, now, now) : null,
+    },
   }
+}
+
+const campusHour = new Intl.DateTimeFormat('en-US', {
+  timeZone: CAMPUS_ZONE,
+  weekday: 'short',
+  hour: 'numeric',
+  hourCycle: 'h23',
+})
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+/**
+ * Over [from, to], two grids of the campus week, Monday first, by weekday and hour: the hours the
+ * lab was open in each, and the hours of the range that fell in each. The page divides one by the
+ * other: how often the lab was open at that hour. A range that starts on a Tuesday evening has one
+ * more Tuesday evening than its length in weeks says, which is why it isn't divided by weeks.
+ * Campus offsets are whole hours, so UTC hour boundaries are campus ones too.
+ */
+export function weekGrid(
+  sessions: { openedAt: Date; closedAt: Date | null }[],
+  from: Date,
+  to: Date,
+  now: Date,
+) {
+  const empty = () => WEEKDAYS.map(() => Array.from({ length: 24 }, () => 0))
+  const hours = empty()
+  const slots = empty()
+  const spread = (grid: number[][], start: number, end: number) => {
+    let at = start
+    while (at < end) {
+      const next = Math.min(end, (Math.floor(at / 3_600_000) + 1) * 3_600_000)
+      const parts = campusHour.formatToParts(new Date(at))
+      const day = WEEKDAYS.indexOf(parts.find((p) => p.type === 'weekday')!.value)
+      const hour = Number(parts.find((p) => p.type === 'hour')!.value)
+      grid[day]![hour]! += (next - at) / 3_600_000
+      at = next
+    }
+  }
+  for (const s of sessions) {
+    spread(
+      hours,
+      Math.max(s.openedAt.getTime(), from.getTime()),
+      Math.min((s.closedAt ?? now).getTime(), to.getTime()),
+    )
+  }
+  spread(slots, from.getTime(), to.getTime())
+  const round = (grid: number[][]) => grid.map((day) => day.map((h) => Math.round(h * 100) / 100))
+  return { from, to, hours: round(hours), slots: round(slots) }
 }
 
 // -------------------------------------------------------------------- money
@@ -305,9 +472,13 @@ async function money(windows: Window[]) {
 
 // ----------------------------------------------------------------- printing
 
+/**
+ * A rejected print is declined when nobody put it on a printer, and stopped when it was already
+ * printing (`startedAt` set): a failed or cancelled print.
+ */
 async function printing(windows: Window[]) {
   const since = windows[0]!.from
-  const [submitted, settled, trained] = await Promise.all([
+  const [submitted, settled, trained, rejections] = await Promise.all([
     prisma.printRequest.findMany({
       where: { submittedAt: { gte: since }, status: { not: PrintRequestStatus.DRAFT } },
       select: { submittedAt: true, userId: true },
@@ -324,11 +495,25 @@ async function printing(windows: Window[]) {
         createdAt: true,
         gramsUsed: true,
         estimatedSeconds: true,
+        startedAt: true,
       },
     }),
     prisma.user.findMany({
       where: { slicerTrainedAt: { gte: since } },
       select: { slicerTrainedAt: true },
+    }),
+    prisma.printRequest.findMany({
+      where: { status: PrintRequestStatus.REJECTED, settledAt: { not: null } },
+      orderBy: { settledAt: 'desc' },
+      take: RECENT_REJECTIONS,
+      select: {
+        id: true,
+        fileName: true,
+        settledAt: true,
+        startedAt: true,
+        officerNote: true,
+        project: { select: { title: true } },
+      },
     }),
   ])
 
@@ -349,6 +534,7 @@ async function printing(windows: Window[]) {
       members: new Set(asked.map((p) => p.userId)).size,
       done: done.length,
       rejected: rejected.length,
+      stopped: rejected.filter((p) => p.startedAt !== null).length,
       grams: Math.round(done.reduce((sum, p) => sum + (p.gramsUsed?.toNumber() ?? 0), 0)),
       // Only sliced prints carry an estimate, so none of them means unknown rather than 0.
       printHours: done.some((p) => p.estimatedSeconds !== null)
@@ -359,8 +545,21 @@ async function printing(windows: Window[]) {
     }
   })
 
-  return { terms }
+  return {
+    terms,
+    recentRejections: rejections.map((p) => ({
+      id: p.id,
+      fileName: p.fileName,
+      settledAt: p.settledAt!,
+      stopped: p.startedAt !== null,
+      note: p.officerNote,
+      project: p.project?.title ?? null,
+    })),
+  }
 }
+
+/** How many of the latest rejections the printing tab lists, with the officer's reason. */
+export const RECENT_REJECTIONS = 8
 
 // ---------------------------------------------------------------- equipment
 
@@ -425,9 +624,9 @@ async function equipment(windows: Window[], now: Date) {
 
 // ----------------------------------------------------------------- activity
 
-async function activity(windows: Window[]) {
+async function activity(windows: Window[], now: Date) {
   const since = windows[0]!.from
-  const [projects, events, messages] = await Promise.all([
+  const [projects, events, messages, health] = await Promise.all([
     prisma.project.findMany({
       where: { termYear: { gte: windows[0]!.year } },
       select: { termYear: true, termSeason: true, _count: { select: { members: true } } },
@@ -440,6 +639,7 @@ async function activity(windows: Window[]) {
       where: { createdAt: { gte: since } },
       select: { createdAt: true },
     }),
+    projectHealth(windows.at(-1)!, now),
   ])
 
   const terms = windows.map((w) => {
@@ -454,29 +654,143 @@ async function activity(windows: Window[]) {
     }
   })
 
-  return { terms }
+  return { terms, projects: health }
+}
+
+/**
+ * This semester's projects, each with what shows it is alive: who is on it, the meetings its
+ * schedule has held (cancelled ones left out), its published events and its print requests, all
+ * from the semester's start to now. The page flags the ones missing a lead, members or both
+ * meetings and events.
+ */
+async function projectHealth(w: Window, now: Date) {
+  const projects = await prisma.project.findMany({
+    where: { termYear: w.year, termSeason: w.season },
+    orderBy: { title: 'asc' },
+    select: {
+      ...meetingProjectSelect,
+      status: true,
+      members: { select: { rank: true } },
+      _count: {
+        select: {
+          events: { where: { published: true, startsAt: { gte: w.from, lte: now } } },
+          printRequests: { where: { submittedAt: { gte: w.from, lte: now } } },
+        },
+      },
+    },
+  })
+  const meetings = await expandMeetings(projects, w.from, now)
+  const held = new Map<string, number>()
+  for (const m of meetings) {
+    if (!m.cancelled) held.set(m.projectId, (held.get(m.projectId) ?? 0) + 1)
+  }
+
+  return projects.map((p) => ({
+    id: p.id,
+    slug: p.slug,
+    title: p.title,
+    status: p.status,
+    leads: p.members.filter((m) => m.rank === ProjectMemberRank.PROJECT_LEAD).length,
+    members: p.members.length,
+    meetings: held.get(p.id) ?? 0,
+    events: p._count.events,
+    prints: p._count.printRequests,
+  }))
+}
+
+// ------------------------------------------------------------------- survey
+
+/**
+ * Each choice question's answers among each semester's members, for the last four semesters whose
+ * members are known, and among everyone who has answered. The questions are rows officers edit,
+ * so nothing here knows what they ask. Answers are today's, so a semester's column is what its
+ * members say now, not what they said then.
+ */
+async function survey(windows: Window[], cov: Coverage) {
+  const questions = await prisma.surveyQuestion.findMany({
+    where: {
+      archivedAt: null,
+      kind: { in: [SurveyQuestionKind.SINGLE_CHOICE, SurveyQuestionKind.MULTI_CHOICE] },
+    },
+    orderBy: { position: 'asc' },
+    select: {
+      id: true,
+      prompt: true,
+      kind: true,
+      options: {
+        where: { archivedAt: null },
+        orderBy: { position: 'asc' },
+        select: { id: true, label: true },
+      },
+      answers: {
+        select: { survey: { select: { userId: true } }, picked: { select: { optionId: true } } },
+      },
+    },
+  })
+  const shown = windows.flatMap((_, i) => (cov.members[i] ? [i] : [])).slice(-4)
+
+  return {
+    terms: shown,
+    questions: questions.map((q) => {
+      const picks = new Map(q.answers.map((a) => [a.survey.userId, a.picked.map((p) => p.optionId)]))
+      return {
+        id: q.id,
+        prompt: q.prompt,
+        multi: q.kind === SurveyQuestionKind.MULTI_CHOICE,
+        options: q.options,
+        terms: shown.map((i) => tally(q.options, picks, cov.members[i]!)),
+        everyone: tally(q.options, picks, picks.keys()),
+      }
+    }),
+  }
+}
+
+/**
+ * How many of `people` answered, and how many picked each option. Someone who answered "none of
+ * these" counts as answering and picks nothing.
+ */
+export function tally(
+  options: { id: string }[],
+  picks: Map<string, string[]>,
+  people: Iterable<string>,
+) {
+  const counts = options.map(() => 0)
+  let answered = 0
+  for (const id of people) {
+    const chosen = picks.get(id)
+    if (!chosen) continue
+    answered++
+    options.forEach((o, n) => {
+      if (chosen.includes(o.id)) counts[n]!++
+    })
+  }
+  return { answered, counts }
 }
 
 /** Everything the desk shows, in one read. */
 export async function statistics(now: Date = new Date()) {
   const windows = await termWindows(now)
-  const [m, l, money_, p, e, a] = await Promise.all([
-    members(windows, now),
+  const cov = await coverage(windows)
+  const [m, act, l, money_, p, e, a, s] = await Promise.all([
+    members(windows, now, cov),
+    active(windows, cov),
     lab(windows, now),
     money(windows),
     printing(windows),
     equipment(windows, now),
-    activity(windows),
+    activity(windows, now),
+    survey(windows, cov),
   ])
 
   return {
     generatedAt: now,
     terms: windows,
-    members: m,
+    members: { ...m, retention: retention(windows, cov), active: act },
     lab: l,
     money: money_,
     printing: p,
     equipment: e,
     activity: a,
+    survey: s,
   }
 }

@@ -1,4 +1,4 @@
-import type { ApiStatsTerm } from './api/api'
+import type { ApiLabWeek, ApiProjectHealth, ApiStatsTerm } from './api/api'
 import { termLabel } from './dues/dues'
 
 /** Whole dollars where there are no cents, so a column of dues doesn't read `.00` all the way down. */
@@ -58,4 +58,69 @@ export function today(): string {
   const now = new Date()
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
+/** A whole-number percentage of `of`, or a dash when there is nothing to take it of. */
+export function share(n: number, of: number): string {
+  return of > 0 ? `${Math.round((n / of) * 100)}%` : '—'
+}
+
+/** "12 · 60%": how many, and what share of `of`. Unknown is a dash. */
+export function kept(n: number | null, of: number | null): string {
+  return n === null || of === null ? '—' : `${count(n)} · ${share(n, of)}`
+}
+
+/** The server's week grid is Monday first. */
+export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
+
+/** `18` as "6 pm", for a row of the lab week. */
+export function hourLabel(hour: number): string {
+  const h = hour % 12 === 0 ? 12 : hour % 12
+  return `${h} ${hour < 12 ? 'am' : 'pm'}`
+}
+
+/** How often the lab was open in one hour of the week, 0 to 1. */
+export function openShare(week: ApiLabWeek, day: number, hour: number): number {
+  const slots = week.slots[day]![hour]!
+  return slots > 0 ? Math.min(1, week.hours[day]![hour]! / slots) : 0
+}
+
+/** The shade a share of weeks draws in, 0 (never open) to 4 (most weeks). */
+export function shade(fraction: number): 0 | 1 | 2 | 3 | 4 {
+  if (fraction <= 0) return 0
+  if (fraction < 0.25) return 1
+  if (fraction < 0.5) return 2
+  if (fraction < 0.75) return 3
+  return 4
+}
+
+/** The hours worth a row: from the first any day was open to the last. Empty if never. */
+export function openHours(week: ApiLabWeek): number[] {
+  const used = Array.from({ length: 24 }, (_, h) => h).filter((h) =>
+    week.hours.some((day) => day[h]! > 0),
+  )
+  if (used.length === 0) return []
+  const first = used[0]!
+  return Array.from({ length: used.at(-1)! - first + 1 }, (_, i) => first + i)
+}
+
+/** The hours the lab was most often open, most first, for the sentence under the grid. */
+export function busiest(week: ApiLabWeek, top = 3) {
+  const cells: { day: number; hour: number; share: number }[] = []
+  week.hours.forEach((hours, day) => {
+    hours.forEach((_, hour) => {
+      const value = openShare(week, day, hour)
+      if (value > 0) cells.push({ day, hour, share: value })
+    })
+  })
+  return cells.sort((a, b) => b.share - a.share || a.day - b.day || a.hour - b.hour).slice(0, top)
+}
+
+/** What looks wrong with a project this semester, worded for its row. */
+export function projectFlags(project: ApiProjectHealth): string[] {
+  const flags: string[] = []
+  if (project.leads === 0) flags.push('No lead')
+  if (project.members <= project.leads) flags.push('No members')
+  if (project.meetings === 0 && project.events === 0) flags.push('Nothing held')
+  return flags
 }
