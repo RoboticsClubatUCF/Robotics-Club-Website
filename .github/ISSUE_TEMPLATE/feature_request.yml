@@ -1,0 +1,20 @@
+name: Feature request
+description: Something new for the site, or a change to how it works.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you'd like
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: Who it helps, or what it's hard to do today.
+  - type: input
+    id: page
+    attributes:
+      label: Page it affects
+      placeholder: https://rccf.club/...
