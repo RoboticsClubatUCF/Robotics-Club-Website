@@ -77,7 +77,7 @@ export function DiscordRoleHelp() {
           <ul className="list-disc space-y-0.5 pl-4">
             <li>
               <strong>Not one of the club&rsquo;s own roles</strong> — Members,
-              Project Lead, Team Lead, Officers, Officer Alumni. The site hands
+              Project Lead, Team Lead, Print Crew, Officers. The site hands
               those out itself, and a project&rsquo;s role is added and removed
               as people join and leave it, so the first person to leave would
               lose the club-wide one. Give the project a role of its own.

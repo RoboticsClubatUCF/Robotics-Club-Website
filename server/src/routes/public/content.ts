@@ -24,6 +24,7 @@ import {
   meetingProjectSelect,
 } from '../../projects/meetings.js'
 import { readSeats, seatOrder } from '../../membership/officerSeats.js'
+import { inListOrder, termsOf } from '../../membership/pastOfficers.js'
 import { currentTerm, getTerm, type Term } from '../../membership/semester.js'
 // The desk that writes the front page's slideshow owns the shape of a slide;
 // this read borrows it rather than restating six columns that could disagree.
@@ -83,19 +84,10 @@ const listQuery = z.object({
 const activeMembers = { active: true, role: { not: 'GUEST' } } as const
 
 /**
- * Having sat on the board and left it, in the club's own archive.
- *
- * A second source for officer alumni, not a replacement: the Discord role used
- * to be the only one because `OfficerTerm` reached back only as far as the sync,
- * and the officers desk spent that argument by letting closed terms be typed in.
- *
- * Deliberately not a second writer. `discordAlumni.ts` owns `User.officerAlumnus`
- * outright and this is read beside it — a column with two owners is the bug this
- * codebase keeps paying for.
+ * An officer alumnus: somebody linked to an entry on the past officers list, which officers
+ * keep by hand on `/officers`.
  */
-const servedOnTheBoard: UserWhereInput = {
-  officerTerms: { some: { endedAt: { not: null } } },
-}
+const pastOfficer: UserWhereInput = { pastOfficers: { some: {} } }
 
 /**
  * What the roster's three chips mean.
@@ -104,9 +96,8 @@ const servedOnTheBoard: UserWhereInput = {
  * landing page's cell counts that clause and links here, so the number somebody
  * presses has to be the list they land on.
  *
- * ALUMNI is two facts, either enough — the Discord role mirrored into
- * `User.officerAlumnus`, or an ended term in the archive. Not `active`, which
- * every payment sets back to true and so can never mean "used to run the club".
+ * ALUMNI is a linked entry on the past officers list. Not `active`, which every payment
+ * sets back to true and so can never mean "used to run the club".
  *
  * The three are not a partition and aren't trying to be. The first two overlap
  * on purpose: a past president who still pays dues is under both. ACTIVE MEMBERS
@@ -115,7 +106,7 @@ const servedOnTheBoard: UserWhereInput = {
  */
 const rosterStatus = {
   active: activeMembers,
-  alumni: { OR: [{ officerAlumnus: true }, servedOnTheBoard] },
+  alumni: pastOfficer,
   all: {},
 } satisfies Record<'active' | 'alumni' | 'all', UserWhereInput>
 
@@ -140,30 +131,18 @@ const rosterSelect = {
   photoUrl: true,
   profileUrl: true,
   active: true,
-  // What the card's ALUMNI badge is drawn from. Sent rather than inferred from
-  // `active`, which is a different fact — see `rosterStatus`.
-  officerAlumnus: true,
-  // The archive's half of the same answer, as one row or none. `take: 1` because
-  // the question is "did they ever". A relation probe rather than a `_count`:
-  // Prisma can't filter a `_count` and select a scalar from one relation at once.
-  officerTerms: { where: { endedAt: { not: null } }, select: { id: true }, take: 1 },
+  // What the card's ALUMNI badge is drawn from, as one row or none: the question is "did
+  // they ever". A relation probe rather than a `_count`, which Prisma can't filter.
+  pastOfficers: { select: { id: true }, take: 1 },
 } satisfies UserSelect
 
-/**
- * `officerAlumnus` as the browser sees it: the Discord flag or an ended term.
- *
- * Collapsed here rather than sent as two fields, because every reader wants the
- * same OR and two fields is two places to write it differently. The probe
- * relation doesn't go out at all.
- */
-const asRosterEntry = <
-  T extends { officerAlumnus: boolean; officerTerms: unknown[] },
->({
-  officerTerms,
+/** The probe above as the flag the browser reads. The relation itself doesn't go out. */
+const asRosterEntry = <T extends { pastOfficers: unknown[] }>({
+  pastOfficers,
   ...member
 }: T) => ({
   ...member,
-  officerAlumnus: member.officerAlumnus || officerTerms.length > 0,
+  officerAlumnus: pastOfficers.length > 0,
 })
 
 const projectSelect = {
@@ -348,44 +327,29 @@ content.get(
 )
 
 /**
- * The officer board and the officer archive — the same rows, split on one column.
+ * The officer board: who sits in each seat today. Deliberately not `User.role`, where
+ * `ADMIN` outranks `OFFICER` and so can't express an admin who also sits on the board, and
+ * the faculty advisor sits on it as a plain `MEMBER`.
  *
- * An open term (`endedAt` null) is what "currently an officer" means. Deliberately
- * not `User.role`, where `ADMIN` outranks `OFFICER` and so can't express an admin
- * who also sits on the board. Its own route rather than `/members?role=OFFICER`
- * because the faculty advisor sits on the board as a plain `MEMBER`.
- *
- * The photo is coalesced here and the account's own wins. A term may carry a
- * headshot, and that used to be preferred — an officer as they were that year —
- * but a photo filed against one term is a copy nothing keeps up to date, and no
- * page has ever written `officer_terms.photo_url`. The stored one still answers
- * for every term with no account behind it, which is most of the archive.
- *
- * `profileUrl` rides along for the reason the roster sends it. There's no
- * per-term copy of that and shouldn't be — a link is a live address, not a record
- * of a year.
- *
- * Both are unpaginated: eight seats a year against a fifty-year club, searched in
- * the browser. The day that stops working it wants `?q=` and `?year=`, not a
- * bigger `take`.
+ * The photo is coalesced here and the account's own wins; the stored one answers for a seat
+ * with no account behind it. `profileUrl` rides along for the reason the roster sends it.
  */
 const termSelect = {
   id: true,
   position: true,
   startedAt: true,
-  endedAt: true,
   fullName: true,
   photoUrl: true,
   user: { select: { photoUrl: true, profileUrl: true } },
 } satisfies OfficerTermSelect
 
-type SelectedTerm = {
+type WithAccount = {
   photoUrl: string | null
   user: { photoUrl: string | null; profileUrl: string | null } | null
 }
 
-const asOfficer = <T extends SelectedTerm>({ user, photoUrl, ...term }: T) => ({
-  ...term,
+const withAccount = <T extends WithAccount>({ user, photoUrl, ...row }: T) => ({
+  ...row,
   photoUrl: user?.photoUrl ?? photoUrl,
   profileUrl: user?.profileUrl ?? null,
 })
@@ -395,37 +359,21 @@ content.get('/officers', async (c) => {
   const [seats, terms] = await Promise.all([
     readSeats(),
     prisma.officerTerm.findMany({
-      where: { endedAt: null },
       orderBy: [...seatOrder, { startedAt: 'asc' }],
       select: termSelect,
     }),
   ])
 
-  return c.json({ seats, officers: terms.map(asOfficer) })
+  return c.json({ seats, officers: terms.map(withAccount) })
 })
 
 /**
- * Which academic year a term began in, in SQL.
+ * The past officers list, newest term first, as officers typed it.
  *
- * August is the cut-over, and this has to agree with `academicYearOf` in
- * `web/src/lib/officerTerms.ts` — the browser groups cards under a heading
- * computed that way, so a different rule here arrives half-empty with no way for
- * the page to know. `officers.test.ts` pins the two together.
- */
-const ACADEMIC_YEAR = `(EXTRACT(YEAR FROM started_at)::int
-  - CASE WHEN EXTRACT(MONTH FROM started_at) >= 8 THEN 0 ELSE 1 END)`
-
-/**
- * Everyone who has left the board. Seatless terms are kept — somebody who served
- * without a named chair still served.
- *
- * Two academic years by default, not the whole archive: a fifty-year club is a
- * few hundred rows and every one carries a headshot the page then asks for.
- * `?all=1` fetches everything, which is what "show earlier years" sends.
- *
- * The window is the two most recent years that have terms, not the two most
- * recent years — a club that hasn't rotated since 2025 would otherwise get an
- * empty page, which looks broken and is the one thing a default must never do.
+ * The two newest terms by default: every card asks for a headshot. `?all=1` sends the rest,
+ * which is what "show every year" asks for. The whole table is read and ordered here because
+ * a term is free text and its order is read off the years it names, which SQL can't sort on.
+ * Eight people a year for fifty years is a few hundred rows.
  */
 content.get(
   '/officers/past',
@@ -439,53 +387,30 @@ content.get(
   async (c) => {
     const { years, all } = c.req.valid('query')
 
-    /**
-     * The oldest academic year to include, read off the data rather than the
-     * clock. One cheap grouped query; the alternative is loading every term to
-     * find out which two years to load.
-     */
-    const present = all
-      ? []
-      : await prisma.$queryRawUnsafe<{ ay: number }[]>(
-          `SELECT DISTINCT ${ACADEMIC_YEAR} AS ay
-           FROM officer_terms WHERE ended_at IS NOT NULL
-           ORDER BY ay DESC LIMIT $1`,
-          years,
-        )
-
-    const oldest = present.at(-1)?.ay ?? null
-
-    // 1 August of that year is where it begins — the same boundary the SQL above
-    // divides on, as a date so the query can use the index on `started_at`.
-    const from = oldest === null ? null : new Date(Date.UTC(oldest, 7, 1))
-
-    const where = {
-      endedAt: { not: null },
-      ...(from ? { startedAt: { gte: from } } : {}),
-    }
-
-    const [terms, older, seats] = await Promise.all([
-      prisma.officerTerm.findMany({
-        where,
-        // Newest first, board order inside a start date. `endedAt` breaks the tie
-        // between a term that ran one year and one that ran eight from the same day.
-        orderBy: [{ startedAt: 'desc' }, { endedAt: 'desc' }, ...seatOrder],
-        select: termSelect,
+    const rows = inListOrder(
+      await prisma.pastOfficer.findMany({
+        select: {
+          id: true,
+          term: true,
+          position: true,
+          fullName: true,
+          photoUrl: true,
+          sortOrder: true,
+          createdAt: true,
+          user: { select: { photoUrl: true, profileUrl: true } },
+        },
       }),
-      // Whether the page should offer to go further back. A count rather than
-      // the rows: the answer is a button, not a list.
-      from
-        ? prisma.officerTerm.count({
-            where: { endedAt: { not: null }, startedAt: { lt: from } },
-          })
-        : Promise.resolve(0),
-      readSeats(),
-    ])
+    )
 
-    // The seats this window actually used, in board order, so the page's chip
-    // row needs no list of its own — the same rule as its year chips.
-    const held = new Set(terms.map((term) => term.position))
-    return c.json({ terms: terms.map(asOfficer), older, seats: seats.filter((seat) => held.has(seat)) })
+    const shown = all ? termsOf(rows) : termsOf(rows).slice(0, years)
+    const inWindow = rows.filter((row) => shown.includes(row.term))
+
+    return c.json({
+      officers: inWindow.map(({ sortOrder: _order, createdAt: _created, ...row }) =>
+        withAccount(row),
+      ),
+      older: rows.length - inWindow.length,
+    })
   },
 )
 

@@ -61,24 +61,6 @@ export const discordConfigured = bot !== null
 export const officerRoleId = env.DISCORD_OFFICER_ROLE_ID ?? null
 
 /**
- * The club's Officer Alumni role — who used to run it.
- *
- * Read from Discord because the club has kept this list there for years, so the
- * site follows rather than asking anybody to maintain it twice. It lands in `User.officerAlumnus`.
- *
- * Never put this in `clubRoles()`. It's read-only, it sits below the bot in the
- * hierarchy so nothing at Discord's end would refuse, and the first sweep that
- * counted it as managed would take it off everybody — the site never asks anyone
- * to carry it.
- */
-export const officerAlumniRoleId =
-  env.DISCORD_OFFICER_ALUMNI_ROLE_ID ?? null
-
-/** Whether the alumni list is read off Discord: needs the bot *and* the role. */
-export const alumniSyncConfigured =
-  bot !== null && officerAlumniRoleId !== null
-
-/**
  * The four roles that go the other way — the site decides them and writes them
  * into the guild. Module constants for the reason `officerRoleId` is one.
  *

@@ -107,7 +107,6 @@ Several columns are rewritten by the ten-minute sweeps.
 | `role` → `ADMIN` | Sticks. Nothing writes or clears it |
 | `role` → `MEMBER` / `GUEST` | Reverted by the membership sweep; `dues_paid_through` decides |
 | `role` → `OFFICER` | Assign a named seat through Officer Board so the term and role are saved together |
-| `officer_alumnus` | Overwritten from the Discord Officer Alumni role |
 | `active` | Set back to `true` by the next payment |
 | `survey_completed_at` cleared | Puts the survey prompt back up; locks nothing |
 | `survey_prompt_dismissed_at` cleared | Starts asking someone who said stop |
@@ -161,9 +160,6 @@ How roles move:
   (any but faculty advisor) makes its holder an `OFFICER`, and losing the last
   one hands them back to their dues. Nothing reads the Discord Officers role to
   decide this, and nothing writes it; a board change never mentions Discord.
-- `src/discord/discordAlumni.ts` mirrors the Officer Alumni role into
-  `User.officerAlumnus`. Never add that role to the site-written roles below; it
-  sits under the bot, so a sweep would remove it from everyone.
 - `src/discord/discordRoles.ts` hands out Members, Project Leads, Team Leads and
   each project's own role (`Project.discordRoleId`) on the same tick, after the
   two sweeps above. The site never writes the Officers role. Each role id is
@@ -221,10 +217,10 @@ List routes take `?limit=` (max 100) and `?offset=`.
 | --- | --- |
 | `GET /api/health` | Also pings the database |
 | `GET /api/stats` | Landing page counts. Each equals its listing's default length; `members` is `activeMembers` (`active`, not `GUEST`) |
-| `GET /api/members` | Active members by default. `?status=alumni` is the Officer Alumni role or a closed officer term; `?status=all` is every account. Also `?role=`. `limit` up to 1000 so the page can search the whole club. Includes `profileUrl` |
+| `GET /api/members` | Active members by default. `?status=alumni` is anybody linked to an entry on the past officers list; `?status=all` is every account. Also `?role=`. `limit` up to 1000 so the page can search the whole club. Includes `profileUrl` |
 | `GET /api/members/:slug` | Adds only projects where the member is approved for public listing |
 | `GET /api/officers` | `{ seats, officers }`: every seat in board order and who holds one. `photoUrl` prefers the linked account's photo |
-| `GET /api/officers/past` | The archive, `{ terms, older }`. `?years=` (default 2), `&all=1` |
+| `GET /api/officers/past` | The past officers list, `{ officers, older }`, newest term first. `?years=` (terms, default 2), `&all=1` |
 | `GET /api/projects` | `?status= &season= &featured=true &term=current\|other &cover=true &images=true &description=true`. `term` is resolved from the academic calendar; `other` is everything not current, newest first. `cover=true` adds the first gallery image, `images=true` the whole gallery, `description=true` the write-up. Cover columns and section headings are always included |
 | `GET /api/projects/:slug` | Adds description and members approved for public listing |
 | `GET /api/terms/current` · `/api/terms/:year/:season` | A term's start, end and finals week as instants, for the meeting date picker. Years more than one from now are a 404 |
@@ -363,10 +359,12 @@ All officer-only (`requireOfficer`, which includes the dues check).
 | `GET /api/officer/loans?status=&all=` · `PATCH /api/officer/loans/:id` | Availability re-checked in the transaction. No `REQUESTED` → `CHECKED_OUT`. `dueAt` defaults to the member's date or the item's cap |
 | `GET /api/officer/terms` · `PATCH /api/officer/terms/seat` | Named seats and today's occupants. Appointment requires an existing seat. An occupied seat returns 409 unless `takeOver: true` confirms succession. The response carries `revoked` user IDs |
 | `POST /api/officer/terms/seats` | Create a vacant named seat from `{ name }`. Duplicate names return 409 |
-| `DELETE /api/officer/terms/:userId` | Closes the open term, publishing it to `/officers`, and hands them back to their dues. |
-| `POST /api/officer/terms/handover` | The whole board at once: `board` is every place as it should be (`userId`, or `termId` for an accountless term that stays), `expected` the board it was planned against (409 if it moved). One transaction; seat moves keep the old term in the archive |
-| `GET /api/officer/archive` · `POST` · `PATCH`/`DELETE /archive/:id` | Every officer term. `userId` optional; `fullName` stored on the term. Open terms require a named seat and one holder per seat. PATCH treats absent fields as unchanged and checks dates on the resulting row. |
-| `POST` / `DELETE /api/officer/archive/:id/photo` | A term headshot, shown only when no account is linked |
+| `DELETE /api/officer/terms/:userId` | Takes them off the board and hands them back to their dues. Adds nothing to `/officers` |
+| `POST /api/officer/terms/handover` | The whole board at once: `board` is every place as it should be (`userId`, or `termId` for an accountless term that stays), `expected` the board it was planned against (409 if it moved). One transaction; a seat move rewrites the row in place |
+| `GET /api/officer/past-officers` · `POST` · `PATCH`/`DELETE /:id` | The past officers list, kept by hand on `/officers`. `term`, `position` and `fullName` are free text; `userId` optional. A term matching an existing one in another case is filed under it. Every write answers `{ officers, seats }` |
+| `POST /api/officer/past-officers/:id/move` | `{ direction: 'up' \| 'down' }` within the term |
+| `PATCH /api/officer/past-officers/terms` | `{ from, to }` renames a term on every row; onto an existing term merges them |
+| `POST` / `DELETE /api/officer/past-officers/:id/photo` | A headshot, shown when no linked account has one |
 | `GET /api/officer/semesters/:year` | The three terms and their source (`override`, `calendar`, `fallback`), plus finals dates and source (null when unset) |
 | `PUT` / `DELETE /api/officer/semesters/:year/:season` | Club dates that override UCF's feed. Finals dates both or neither, inside the term. Flushes the semester cache. Affects future payments only |
 | `PATCH /api/lab` | `{ open }`. Opening is a 409 between 10pm and 8am Orlando time; closing always works; no-op writes nothing. Renames the Discord channel first and writes the row only if that worked: a 429 carries the rename cooldown (two per ten minutes), a 502 names Manage Channels. The sign in the channel is edited in place either way, and mentions nobody |
@@ -444,14 +442,13 @@ here.
 
 - `/api/officers` is separate from `/api/members?role=OFFICER`. A seat isn't a
   permission: the faculty advisor holds a seat as a `MEMBER`.
-- `/officers` and `/officers/past` are `officer_terms` split on `ended_at`.
-  Terms store the holder's name because most past officers have no account.
-- The seat catalogue lives in `officer_seats`. Every open term references a seat.
-  Closed terms can preserve missing seat names in older records.
+- `/officers` (today's board) is `officer_terms`; `/officers/past` is
+  `past_officers`, a separate list nothing on the board writes. Both store the
+  person's name, because most past officers have no account.
+- The seat catalogue lives in `officer_seats`. Every row on the board
+  references a seat; past officers' positions are free text.
 - Seats are set on `/api/officer/terms/seat` (one at a time) and
-  `/api/officer/terms/handover` (the whole board), the archive on
-  `/api/officer/archive`. The archive refuses to seat, unseat or delete an
-  account's open term, since that would move a seat without the officer desks.
+  `/api/officer/terms/handover` (the whole board).
 
 ### General
 
@@ -588,7 +585,7 @@ src/
 ├── core/             env.ts, db.ts (the one Prisma client), rateLimit.ts, validate.ts
 ├── auth/             session.ts, password.ts, authz.ts
 ├── discord/          discord.ts (REST), discordGateway.ts, discordRoles.ts,
-│                     discordAlumni.ts, discordRecipient.ts, officerNotify.ts
+│                     discordRecipient.ts, officerNotify.ts
 ├── email/            mail.ts (Postmark), emails.ts (HTML)
 ├── lab/              labStatus.ts (sign, curfew, sweep), labInteraction.ts
 ├── membership/       semester.ts, membershipSweep.ts, board.ts (the board and the OFFICER role)
@@ -610,7 +607,7 @@ src/
 | `routes/account/` | someone managing their own account | `auth.ts`, `signup.ts`, `account.ts` |
 | `routes/member/` | signed-in members, behind the dues gate (`survey.ts` excepted) | `me.ts`, `dues.ts`, `survey.ts`, `print.ts`, `printDrafts.ts`, `equipment.ts` |
 | `routes/projects/` | project members and leads | `projectManage.ts`, `eventManage.ts` |
-| `routes/officer/` | officers | `officer.ts`, `surveyAdmin.ts`, `heroSlides.ts`, `frontPage.ts`, `sponsorsAdmin.ts`, `aboutPage.ts`, `officerArchive.ts` |
+| `routes/officer/` | officers | `officer.ts`, `surveyAdmin.ts`, `heroSlides.ts`, `frontPage.ts`, `sponsorsAdmin.ts`, `aboutPage.ts`, `pastOfficers.ts` |
 | `routes/webhooks/` | Stripe and Discord by signature, OpenProject by shared secret | `stripeWebhook.ts`, `discordInteractions.ts`, `openproject.ts` |
 
 The folders follow reachability. `lab.ts` is a public read with an officer-only

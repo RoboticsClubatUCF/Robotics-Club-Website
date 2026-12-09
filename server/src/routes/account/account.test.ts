@@ -143,10 +143,11 @@ const clearWindows = () =>
 
 const clearRows = async () => {
   // `OfficerTerm.userId` is `SetNull`, so deleting the people first would leave
-  // orphaned rows on the *public* archive. Terms before their holders.
+  // orphaned seats on the *public* board. Terms before their holders.
   await prisma.officerTerm.deleteMany({
     where: { user: { email: { in: EMAILS } } },
   })
+  await prisma.pastOfficer.deleteMany({ where: { term: { startsWith: PREFIX } } })
   await prisma.equipment.deleteMany({ where: { name: { startsWith: PREFIX } } })
   // The lead-title case's project; its memberships go with it.
   await prisma.project.deleteMany({ where: { slug: { startsWith: PREFIX } } })
@@ -368,20 +369,14 @@ describe('what a member may call themselves', () => {
   })
 
   /**
-   * A former officer may name a seat they held, with its years. Their closed Treasurer term
-   * ran from August 2022 to May 2023, so 2022 and 2023 are theirs and nothing else is.
+   * A former officer may name a seat they held, with its years. They're on the past officers
+   * list as Treasurer under 2022–2023, so 2022 and 2023 are theirs and nothing else is.
    */
   describe('a former officer', () => {
     beforeEach(async () => {
-      await prisma.officerTerm.create({
-        data: {
-          userId: myId,
-          fullName: 'Test Account',
-          position: 'TREASURER',
-          startedAt: new Date('2022-08-20T00:00:00.000Z'),
-          endedAt: new Date('2023-05-05T00:00:00.000Z'),
-        },
-      })
+      await prisma.pastOfficer.create({
+      data: { term: `${PREFIX} 2022–2023`, position: 'Treasurer', fullName: 'Test Account', userId: myId, sortOrder: 0 },
+    })
     })
 
     it.each(['Treasurer, 2022–2023', 'Former Treasurer (2022-23)', 'Officer, 2022'])(

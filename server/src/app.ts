@@ -24,7 +24,7 @@ import { heroSlides } from './routes/officer/heroSlides.js'
 import { lab } from './routes/public/lab.js'
 import { me } from './routes/member/me.js'
 import { officer } from './routes/officer/officer.js'
-import { officerArchive } from './routes/officer/officerArchive.js'
+import { pastOfficers } from './routes/officer/pastOfficers.js'
 import { printQueue } from './routes/officer/printQueue.js'
 import { openproject } from './routes/webhooks/openproject.js'
 import { print } from './routes/member/print.js'
@@ -165,9 +165,8 @@ app.route('/api/officer/about', aboutPage)
 // And again. This one owns three tables — the sponsors, what a tier costs and the ways
 // to help that aren't money — because they're one page and officers write them as one.
 app.route('/api/officer/sponsors', sponsorsAdmin)
-// And once more. The officers desk owns `officer_terms` outright, which is the half of
-// `/officers` no route could write before it.
-app.route('/api/officer/archive', officerArchive)
+// And once more. The past officers list on `/officers`, kept by hand.
+app.route('/api/officer/past-officers', pastOfficers)
 // And the printers, processes and filaments the slicer offers, which the worker resolves.
 app.route('/api/officer/slicer-profiles', slicerProfiles)
 // The Google Calendars the events desk imports from.

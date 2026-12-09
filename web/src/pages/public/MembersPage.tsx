@@ -24,8 +24,8 @@ import { useApi } from '../../lib/api/useApi'
  * nowhere: `GET /api/members/:slug` exists and a profile page doesn't, and a card that opens a
  * 404 is worse than one that opens nothing.
  *
- * ALUMNI means the club's Discord Officer Alumni role, mirrored into `User.officerAlumnus` by
- * the ten-minute sweep. It isn't `active`, which this chip used to read: `active` is "still
+ * ALUMNI means a past officer: somebody linked to an entry on the past officers list, which
+ * officers keep by hand. It isn't `active`, which this chip used to read: `active` is "still
  * around" and every dues payment sets it back to true, so it could never mean "used to run the
  * club", and somebody can be both.
  *
@@ -57,7 +57,7 @@ type RosterStatus = 'active' | 'alumni' | 'all'
 
 /**
  * The `?status=` values are the server's; the labels are this page's and both have moved since.
- * `alumni` means the Discord Officer Alumni role and the archive rather than `active: false`, and
+ * `alumni` means a linked entry on the past officers list rather than `active: false`, and
  * the chip says which — "ALUMNI" on a club roster reads as "everyone who has graduated". `active`
  * says ACTIVE MEMBERS in the front page's own words, because it's now the front page's number.
  */

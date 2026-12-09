@@ -1,56 +1,90 @@
 import { useCallback, useEffect, useId, useState } from 'react'
+import { PastOfficerForm } from '../../components/pastOfficers/PastOfficerForm'
+import { TermHeading } from '../../components/pastOfficers/TermHeading'
 import { FilterChips } from '../../components/shared/FilterChips'
 import { OfficerCard, officerGridClass } from '../../components/shared/OfficerCard'
 import { FormEyebrow, FormHeading, fieldClass } from '../../components/shared/formChrome'
-import { getJson } from '../../lib/api/api'
-import type { ApiOfficerArchive, ApiOfficerTerm, OfficerPosition } from '../../lib/api/api'
+import { getJson, postJson } from '../../lib/api/api'
+import type {
+  ApiPastOfficerList,
+  ApiPastOfficerRow,
+  ApiPastOfficers,
+} from '../../lib/api/api'
+import { explainApiError } from '../../lib/api/apiErrors'
+import { isOfficer, useSession } from '../../lib/auth/session'
 import {
   ANY,
-  filterTerms,
-  groupByYear,
-  seatLabel,
-  servedRange,
-  yearsIn,
+  filterPast,
+  groupByTerm,
+  positionsIn,
+  termsIn,
 } from '../../lib/officerTerms'
 
 /**
- * `/officers` — everybody who has run this club, by the year they ran it.
+ * `/officers`: everybody who has run this club, by term. Officers keep the list by hand on
+ * this page: EDIT LIST turns on adding, editing, reordering and renaming terms. Nothing on the
+ * board or anywhere else writes it.
  *
- * The landing page's board answers "who do I talk to"; this answers "who has been here", which is a
- * different question and a much longer list. It draws the same card — `shared/OfficerCard`, the
- * board's own — because a past president is an officer of this club and should not look like a
- * database row next to a sitting one.
- *
- * Searched and filtered in the browser; the whole archive arrives in one response. See
- * `lib/officerTerms.ts` for why, and for what each control narrows. The three compose, so "every
- * treasurer" and "everyone in 2023–2024" and "Raman" are all one press or one word apart.
- *
- * Grouped by year, and the year is a heading rather than a column. Two cards for one seat in one
- * year is a resignation mid-term, which the schema allows on purpose; under a heading that reads as
- * two people who both held it that year, which is what happened.
+ * Search and both chip rows work the same while editing, so an officer can find somebody in a
+ * long list before changing them.
  */
+
+/** A card as either mode draws it. */
+type Card = {
+  id: string
+  term: string
+  position: string
+  fullName: string
+  photoUrl: string | null
+  profileUrl: string | null
+}
+
+/** The editing shape drawn as a card: the account's photo wins, as it does for visitors. */
+const asCard = (row: ApiPastOfficerRow): Card => ({
+  id: row.id,
+  term: row.term,
+  position: row.position,
+  fullName: row.fullName,
+  photoUrl: row.user?.photoUrl ?? row.photoUrl,
+  profileUrl: null,
+})
+
+const moveClass =
+  'text-faint hover:text-primary min-h-11 flex-1 cursor-pointer font-mono text-[11px] transition-colors duration-200 disabled:cursor-default disabled:opacity-30 wide:min-h-8 focus-visible:outline-primary focus-visible:outline-2 focus-visible:-outline-offset-2'
 
 export function PastOfficersPage() {
   const id = useId()
+  const { session } = useSession()
+  const officer = session.status === 'signed-in' && isOfficer(session.user.role)
 
   const [query, setQuery] = useState('')
-  const [position, setPosition] = useState<OfficerPosition | typeof ANY>(ANY)
-  const [year, setYear] = useState<string>(ANY)
+  const [position, setPosition] = useState<string>(ANY)
+  const [term, setTerm] = useState<string>(ANY)
 
-  /**
-   * Its own loader rather than `useApi`, which has no refetch — "show the
-   * earlier years" is the same request with a wider window, and the page has to
-   * be able to make it twice.
-   */
-  const [archive, setArchive] = useState<ApiOfficerArchive | null>(null)
+  const [list, setList] = useState<ApiPastOfficers | null>(null)
   const [failed, setFailed] = useState(false)
   const [widening, setWidening] = useState(false)
   const [all, setAll] = useState(false)
+  /** Bumped after editing, so the public read runs again and skips the browser cache. */
+  const [version, setVersion] = useState(0)
+
+  const [editing, setEditing] = useState(false)
+  const [rows, setRows] = useState<ApiPastOfficerList | null>(null)
+  const [editError, setEditError] = useState('')
+  /** Which form is open: a row's id, a term to add under, or nothing. */
+  const [open, setOpen] = useState<
+    { kind: 'edit'; id: string } | { kind: 'add'; term: string } | null
+  >(null)
+  const [moving, setMoving] = useState(false)
 
   const load = useCallback(() => {
     setFailed(false)
-    getJson<ApiOfficerArchive>(`/officers/past${all ? '?all=1' : ''}`)
-      .then(setArchive)
+    getJson<ApiPastOfficers>(
+      `/officers/past${all ? '?all=1' : ''}`,
+      undefined,
+      version > 0,
+    )
+      .then(setList)
       .catch((error: unknown) => {
         console.error(error)
         setFailed(true)
@@ -58,62 +92,138 @@ export function PastOfficersPage() {
       .finally(() => {
         setWidening(false)
       })
-  }, [all])
+  }, [all, version])
 
   useEffect(load, [load])
 
-  const terms = archive?.terms ?? []
-  const shown = groupByYear(filterTerms(terms, { query, position, year }))
+  const startEditing = () => {
+    setEditing(true)
+    setEditError('')
+    getJson<ApiPastOfficerList>('/officer/past-officers', undefined, true)
+      .then(setRows)
+      .catch((error: unknown) => {
+        setEditError(explainApiError(error))
+      })
+  }
 
-  /**
-   * The seats to offer, and the server decides which and in what order — it can see how
-   * `OfficerPosition` is declared and the browser cannot. Same rule as the year chips beside them,
-   * and the same reason: a chip that can only ever show an empty page looks broken. It also means
-   * the row follows the window — press "show every year" and the seats those years used arrive.
-   */
-  const seatOptions = [
-    { value: ANY, label: 'ALL SEATS' },
-    ...(archive?.seats ?? []).map((seat) => ({
-      value: seat,
-      label: seatLabel(seat).toUpperCase(),
-    })),
-  ]
+  const stopEditing = () => {
+    setEditing(false)
+    setOpen(null)
+    setRows(null)
+    setVersion((current) => current + 1)
+  }
 
-  // Off the response rather than off a range of numbers: the club has years
-  // with no archive behind them, and a chip that can only ever show nothing is
-  // a chip that looks broken.
-  const yearOptions = [
-    { value: ANY, label: 'ALL YEARS' },
-    ...yearsIn(terms).map((label) => ({ value: label, label })),
-  ]
+  const saved = (updated: ApiPastOfficerList, closed = true) => {
+    setRows(updated)
+    if (closed) setOpen(null)
+  }
+
+  const move = (row: Card, direction: 'up' | 'down') => {
+    setMoving(true)
+    setEditError('')
+    postJson<ApiPastOfficerList>(`/officer/past-officers/${row.id}/move`, { direction })
+      .then((updated) => {
+        saved(updated, false)
+      })
+      .catch((error: unknown) => {
+        setEditError(explainApiError(error))
+      })
+      .finally(() => {
+        setMoving(false)
+      })
+  }
+
+  const cards: Card[] | null = editing
+    ? (rows?.officers.map(asCard) ?? null)
+    : (list?.officers ?? null)
+
+  const everything = cards ?? []
+  const shown = groupByTerm(filterPast(everything, { query, position, term }))
+  const allTerms = termsIn(everything)
+  const allPositions = positionsIn(everything)
+
+  /** Place inside the term on the unfiltered list, so the arrows mean what they'd mean there. */
+  const placeOf = (card: Card) => {
+    const inTerm = everything.filter((other) => other.term === card.term)
+    return { first: inTerm[0]?.id === card.id, last: inTerm.at(-1)?.id === card.id }
+  }
+
+  const editRow = (cardId: string) =>
+    rows?.officers.find((row) => row.id === cardId) ?? null
+
+  const form = (defaultTerm: string, row: ApiPastOfficerRow | null) => (
+    <PastOfficerForm
+      key={row?.id ?? `new-${defaultTerm}`}
+      row={row}
+      defaultTerm={defaultTerm}
+      terms={allTerms}
+      positions={[...new Set([...(rows?.seats ?? []), ...allPositions])]}
+      onSaved={saved}
+      onCancel={() => {
+        setOpen(null)
+      }}
+    />
+  )
+
+  const loading = editing ? rows === null && !editError : list === null && !failed
 
   return (
     <section className="px-page py-12 wide:py-18">
       <div className="mb-9">
-        {/* `/ OFFICERS`, matching the route, with the heading underneath
-            saying which officers. The eyebrow said `· PAST` while the page
-            lived at `/officers/past`; over a heading that already reads "Past
-            Officers" it was the same words twice. */}
-        <FormEyebrow>/ OFFICERS</FormEyebrow>
+        <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
+          <FormEyebrow>/ OFFICERS</FormEyebrow>
+          {officer && (
+            <button
+              type="button"
+              onClick={editing ? stopEditing : startEditing}
+              className="-my-2 cursor-pointer py-2 font-mono text-[10px] font-medium tracking-[0.16em] text-faint transition-colors duration-200 hover:text-primary"
+            >
+              {editing ? 'DONE EDITING' : 'EDIT LIST'}
+            </button>
+          )}
+        </div>
         <FormHeading>Past Officers</FormHeading>
       </div>
 
-      {!archive && !failed && <ArchiveSkeleton />}
+      {editing && (
+        <div className="mb-6">
+          {open?.kind === 'add' && open.term === '' ? (
+            form('', null)
+          ) : (
+            <button
+              type="button"
+              className="btn h-11 min-h-11 px-6 text-[13px] font-semibold btn-primary"
+              disabled={rows === null}
+              onClick={() => {
+                setOpen({ kind: 'add', term: '' })
+              }}
+            >
+              ADD A PAST OFFICER
+            </button>
+          )}
+          {editError && (
+            <p role="alert" className="mt-3 text-sm text-error">
+              {editError}
+            </p>
+          )}
+        </div>
+      )}
 
-      {failed && (
-        <p className="border-rule text-faint border-t py-6.5 text-sm">
-          Couldn&rsquo;t load the officer archive just now. Please try again
-          later.
+      {loading && <ListSkeleton />}
+
+      {!editing && failed && (
+        <p className="border-t border-rule py-6.5 text-sm text-faint">
+          Couldn&rsquo;t load past officers just now. Please try again later.
         </p>
       )}
 
-      {archive && terms.length === 0 && (
-        <p className="border-rule text-faint border-t py-6.5 text-sm">
+      {cards && everything.length === 0 && (
+        <p className="border-t border-rule py-6.5 text-sm text-faint">
           No past officers have been recorded yet.
         </p>
       )}
 
-      {archive && terms.length > 0 && (
+      {cards && everything.length > 0 && (
         <>
           <div className="mb-9 space-y-2.5">
             <div>
@@ -133,79 +243,137 @@ export function PastOfficersPage() {
             </div>
 
             <FilterChips
-              label="SEAT"
-              options={seatOptions}
+              label="POSITION"
+              options={[
+                { value: ANY, label: 'ALL' },
+                ...allPositions.map((value) => ({ value, label: value.toUpperCase() })),
+              ]}
               value={position}
               onChange={setPosition}
             />
             <FilterChips
-              label="YEAR"
-              options={yearOptions}
-              value={year}
-              onChange={setYear}
+              label="TERM"
+              options={[
+                { value: ANY, label: 'ALL' },
+                ...allTerms.map((value) => ({ value, label: value.toUpperCase() })),
+              ]}
+              value={term}
+              onChange={setTerm}
             />
           </div>
 
-          {/* `aria-live`, because on a phone the chip that was pressed and the
-              cards it changed are rarely on screen together — the same reason
-              the calendar's schedule heading is live. */}
+          {/* Live, because on a phone the chip that was pressed and the cards it changed are
+              rarely on screen together. */}
           <p
-            className="text-faint mb-5 font-mono text-[10px] font-medium tracking-[0.16em]"
+            className="mb-5 font-mono text-[10px] font-medium tracking-[0.16em] text-faint"
             aria-live="polite"
           >
             {shown.length === 0
               ? 'NO MATCHES'
-              : `${countOf(shown)} SHOWN OF ${terms.length}`}
+              : `${String(shown.reduce((total, group) => total + group.rows.length, 0))} SHOWN OF ${String(everything.length)}`}
           </p>
 
           {shown.length === 0 ? (
-            <p className="border-rule text-dim border-t py-6.5 text-sm leading-[1.7]">
-              Nothing in the archive matches that.
+            <p className="border-t border-rule py-6.5 text-sm leading-[1.7] text-dim">
+              Nobody on the list matches that.
             </p>
           ) : (
             <div className="space-y-9">
-              {shown.map((group) => (
-                <div key={group.year}>
-                  <h2 className="text-faint mb-4 font-mono text-[13px] font-bold tracking-[0.2em]">
-                    {group.year}
-                  </h2>
+              {shown.map((group) => {
+                // The form opens under the heading of the term it belongs to.
+                const editingRow =
+                  open?.kind === 'edit' && group.rows.some((row) => row.id === open.id)
+                    ? editRow(open.id)
+                    : null
+                const addingHere = open?.kind === 'add' && open.term === group.term
 
-                  <ul className={officerGridClass}>
-                    {group.terms.map((term) => (
-                      <li key={term.id} className="flex">
-                        <OfficerCard
-                          seat={seatLabel(term.position)}
-                          name={term.fullName}
-                          // The dates they actually served, under the name. The
-                          // board prints nothing here; every card on this page
-                          // has one, so it reads as a column rather than as an
-                          // exception.
-                          note2={servedRange(term.startedAt, term.endedAt)}
-                          photoUrl={term.photoUrl}
-                          profileUrl={term.profileUrl}
-                        />
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
+                return (
+                  <div key={group.term}>
+                    <TermHeading
+                      term={group.term}
+                      editing={editing}
+                      onSaved={(updated) => {
+                        saved(updated)
+                      }}
+                      onAdd={() => {
+                        setOpen({ kind: 'add', term: group.term })
+                      }}
+                    />
+
+                    {editing &&
+                      (editingRow !== null || addingHere) &&
+                      form(group.term, editingRow)}
+
+                    <ul className={officerGridClass}>
+                      {group.rows.map((row) => {
+                        const { first, last } = placeOf(row)
+                        return (
+                          <li key={row.id} className="flex flex-col">
+                            <OfficerCard
+                              seat={row.position}
+                              name={row.fullName}
+                              photoUrl={row.photoUrl}
+                              profileUrl={row.profileUrl}
+                            />
+                            {editing && (
+                              <div className="flex border-t border-rule bg-base-100">
+                                <button
+                                  type="button"
+                                  className={moveClass}
+                                  aria-label={`Move ${row.fullName} up`}
+                                  disabled={moving || first}
+                                  onClick={() => {
+                                    move(row, 'up')
+                                  }}
+                                >
+                                  ↑
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`${moveClass} border-x border-rule font-mono text-[10px] tracking-[0.14em]`}
+                                  aria-label={`Edit ${row.fullName}`}
+                                  aria-expanded={
+                                    open?.kind === 'edit' && open.id === row.id
+                                  }
+                                  onClick={() => {
+                                    setOpen({ kind: 'edit', id: row.id })
+                                  }}
+                                >
+                                  EDIT
+                                </button>
+                                <button
+                                  type="button"
+                                  className={moveClass}
+                                  aria-label={`Move ${row.fullName} down`}
+                                  disabled={moving || last}
+                                  onClick={() => {
+                                    move(row, 'down')
+                                  }}
+                                >
+                                  ↓
+                                </button>
+                              </div>
+                            )}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </div>
+                )
+              })}
             </div>
           )}
 
-          {/* Only while a window is in force. The page opens on the two most
-              recent years the archive holds, because a fifty-year club is a few
-              hundred cards and every one of them asks for a headshot — but the
-              rest has to be reachable or the archive is a claim it does not
-              keep. */}
-          {archive.older > 0 && (
-            <div className="border-rule mt-9 border-t pt-6 text-center">
-              <p className="text-faint mb-3 text-[13px]">
-                Showing the two most recent years. {archive.older} earlier{' '}
-                {archive.older === 1 ? 'term is' : 'terms are'} on record.
+          {/* Visitors get the two newest terms first: every card asks for a headshot. */}
+          {!editing && list && list.older > 0 && (
+            <div className="mt-9 border-t border-rule pt-6 text-center">
+              <p className="mb-3 text-[13px] text-faint">
+                {list.older} more {list.older === 1 ? 'officer' : 'officers'} from earlier
+                terms.
               </p>
               <button
                 type="button"
-                className="border-rule text-faint hover:text-primary hover:border-primary cursor-pointer border px-4 py-2 font-mono text-[10px] font-medium tracking-[0.14em] transition-colors duration-200 disabled:opacity-50"
+                className="cursor-pointer border border-rule px-4 py-2 font-mono text-[10px] font-medium tracking-[0.14em] text-faint transition-colors duration-200 hover:border-primary hover:text-primary disabled:opacity-50"
                 disabled={widening}
                 onClick={() => {
                   setWidening(true)
@@ -222,18 +390,11 @@ export function PastOfficersPage() {
   )
 }
 
-const countOf = (groups: { terms: ApiOfficerTerm[] }[]): number =>
-  groups.reduce((total, group) => total + group.terms.length, 0)
-
-/**
- * One year's worth of empty cards at the real card height, so the page below
- * doesn't jump when the response lands. No controls above it: a search box that
- * cannot search anything yet is worse than one that arrives a moment late.
- */
-function ArchiveSkeleton() {
+/** One term of empty cards at the real card height, so the page doesn't jump on load. */
+function ListSkeleton() {
   return (
     <div aria-hidden>
-      <div className="bg-base-300 mb-4 h-3.5 w-24 animate-pulse rounded-[2px]" />
+      <div className="mb-4 h-3.5 w-24 animate-pulse rounded-[2px] bg-base-300" />
       <ul className={officerGridClass}>
         {Array.from({ length: 4 }, (_, index) => (
           <li key={index} className="flex">

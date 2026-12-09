@@ -7,12 +7,10 @@ import {
   discordConfigured,
   labChannelConfigured,
   memberRoleId,
-  alumniSyncConfigured,
   projectLeadRoleId,
   roleSyncDryRun,
   teamLeadRoleId,
 } from './discord/discord.js'
-import { syncOfficerAlumni } from './discord/discordAlumni.js'
 import { startDiscordGateway, stopDiscordGateway } from './discord/discordGateway.js'
 import { sweepDiscordRoles } from './discord/discordRoles.js'
 import { env } from './core/env.js'
@@ -55,14 +53,6 @@ const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
     discordConfigured
       ? `Discord username checks → guild ${env.DISCORD_GUILD_ID ?? ''}`
       : 'Discord username checks OFF (no DISCORD_BOT_TOKEN) — handles are stored unconfirmed',
-  )
-  // Read from Discord into one column, and worth its own line because when it's off the
-  // roster's ALUMNI chip is simply empty — which reads exactly like a broken page
-  // rather than a feature nobody switched on.
-  console.log(
-    alumniSyncConfigured
-      ? `Discord alumni sync → role ${env.DISCORD_OFFICER_ALUMNI_ROLE_ID ?? ''}`
-      : 'Discord alumni sync OFF (no DISCORD_OFFICER_ALUMNI_ROLE_ID) — the roster’s ALUMNI chip will be empty',
   )
   // The only thing here that writes to somebody else's service, so it says which of the
   // three club roles it may touch rather than a bare on/off. A project's own role isn't
@@ -229,23 +219,6 @@ const sweep = setInterval(
       })
       .catch((error: unknown) => {
         console.error('membership sweep failed', error)
-      })
-      // Who used to run the club, read from Discord's Officer Alumni role into
-      // `User.officerAlumnus`. In this chain rather than beside it because it's a full
-      // walk of the guild, as is the role sweep after it, and two at once is the shape
-      // Discord throttles. Off unless `DISCORD_OFFICER_ALUMNI_ROLE_ID` is set.
-      .then(() => syncOfficerAlumni())
-      .then((report) => {
-        // Quiet unless it did something. The club's alumni list changes when a
-        // board rotates, which is twice a year.
-        if (report.marked + report.cleared > 0) {
-          console.log(
-            `discord alumni: ${report.marked} marked, ${report.cleared} cleared`,
-          )
-        }
-      })
-      .catch((error: unknown) => {
-        console.error('discord alumni sync failed', error)
       })
       // And the direction nothing else on this server goes: Postgres out to Discord.
       // Everything above decided what people are; this hands out the roles that follow.

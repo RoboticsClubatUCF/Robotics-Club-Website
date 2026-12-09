@@ -478,7 +478,7 @@ describe('the project Discord role', () => {
 
     expect(screen.getByText(/Not one of the club/)).toBeInTheDocument()
     expect(
-      screen.getByText(/Members, Project Lead, Team Lead, Officers/),
+      screen.getByText(/Members, Project Lead, Team Lead, Print Crew, Officers/),
     ).toBeInTheDocument()
     expect(screen.getByText(/Not a role above the bot/)).toBeInTheDocument()
   })

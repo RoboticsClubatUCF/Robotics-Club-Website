@@ -7,7 +7,6 @@ import {
   guildRoles,
   guildRoster,
   memberRoleId,
-  officerAlumniRoleId,
   officerRoleId,
   printCrewRoleId,
   projectLeadRoleId,
@@ -22,9 +21,7 @@ import { ProjectMemberRank } from '../generated/prisma/enums.js'
 /**
  * Giving people the Discord roles the site says they should have.
  *
- * The mirror image of `discordAlumni.ts`, and deliberately a separate file because
- * they point in opposite directions: that one reads the guild and writes Postgres,
- * this one reads Postgres and writes the guild.
+ * Reads Postgres and writes the guild.
  *
  * Every role has exactly one owner, and that's the rule the design rests on. Two loops
  * pointed at one role would fight every ten minutes, each undoing the other, and the
@@ -81,7 +78,7 @@ export const discordRoleField = {
  *
  * Officers is here even though it sits above the bot and Discord refuses the write:
  * the refusal is silent, and a project quietly failing every role write for ever isn't
- * a better outcome than a 422. Officer Alumni is here because it's read-only by design.
+ * a better outcome than a 422.
  */
 const reservedRoles = (): { id: string; name: string }[] =>
   [
@@ -90,7 +87,6 @@ const reservedRoles = (): { id: string; name: string }[] =>
     { id: teamLeadRoleId, name: 'Team Lead' },
     { id: printCrewRoleId, name: 'Print Crew' },
     { id: officerRoleId, name: 'Officers' },
-    { id: officerAlumniRoleId, name: 'Officer Alumni' },
   ].filter((role): role is { id: string; name: string } => role.id !== null)
 
 /**

@@ -1157,8 +1157,8 @@ describe('OfficerRolesPage — the officer board', () => {
     expect(screen.getByText(/Dana Whitfield already holds/)).toBeInTheDocument()
   })
 
-  /** Standing down is destructive — it closes a term and publishes somebody to
-      the officers page — so it confirms, and says what happens. */
+  /** Standing down takes somebody off the board and can take their desks, so it
+      confirms, and says what happens. */
   it('confirms before standing somebody down', async () => {
     const fetchMock = stubDesk()
     vi.stubGlobal('fetch', fetchMock)

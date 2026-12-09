@@ -1113,10 +1113,11 @@ officer.patch(
  * The board, and who sits in which chair.
  *
  * Kept by hand, here. A seat is also the officer desks: every write goes through
- * `changeBoard` in `membership/board.ts`, which moves `User.role` with the term, so
+ * `changeBoard` in `membership/board.ts`, which moves `User.role` with the seat, so
  * putting somebody on the board makes them an `OFFICER` and taking them off hands
  * them back to their dues. The faculty advisor's seat is the exception and grants
- * nothing.
+ * nothing. Taking somebody off doesn't add them to the past officers list; that's
+ * kept by hand under `/api/officer/past-officers`.
  */
 const boardSelect = {
   id: true,
@@ -1135,8 +1136,7 @@ const boardSelect = {
 } as const
 
 const readDesk = async () => {
-  const terms = await prisma.officerTerm.findMany({
-    where: { endedAt: null },
+  const board = await prisma.officerTerm.findMany({
     orderBy: [...seatOrder, { startedAt: 'asc' }],
     select: boardSelect,
   })
@@ -1144,9 +1144,6 @@ const readDesk = async () => {
   // cannot leave a holder's seat out of a handover plan.
   const seats = await readSeats()
 
-  const board = terms.flatMap((term) =>
-    term.position === null ? [] : [{ ...term, position: term.position }],
-  )
   return { seats, board }
 }
 
@@ -1176,7 +1173,7 @@ const seatBody = z.object({
   userId: z.string().min(1),
   position: seatPosition,
   /**
-   * Take the seat from whoever is in it, closing their term as succeeded.
+   * Take the seat from whoever is in it, taking them off the board.
    *
    * Off by default, and it has to stay that way: the 409 below is what stops an
    * officer displacing a sitting one by mistake. The page sends this only from a
@@ -1211,22 +1208,17 @@ officer.patch(
       })
     }
 
-    // The incumbent leaves the board in the same transaction, recorded as succeeded.
+    // The incumbent leaves the board in the same transaction.
     const moves: Move[] = [{ userId, to: position }]
     const endTerms: string[] = []
 
     if (incumbent?.userId) moves.push({ userId: incumbent.userId, to: OFF })
     else if (incumbent) endTerms.push(incumbent.id)
 
-    const change = await changeBoard({
-      snapshot,
-      moves,
-      endTerms,
-      leaveReason: `Stood down by ${c.get('user').fullName}`,
-    })
+    const change = await changeBoard({ snapshot, moves, endTerms })
 
     const term = await prisma.officerTerm.findFirstOrThrow({
-      where: { userId, endedAt: null },
+      where: { userId },
       select: boardSelect,
     })
 
@@ -1241,9 +1233,8 @@ officer.patch(
 )
 
 /**
- * Stand somebody down: close their term, which puts them on `/officers` as a past
- * officer, and take the officer desks with it.
- *
+ * Stand somebody down: take them off the board, and the officer desks with it. They
+ * don't appear on the past officers list unless somebody adds them there.
  */
 officer.delete(
   '/terms/:userId',
@@ -1263,11 +1254,7 @@ officer.delete(
       })
     }
 
-    const change = await changeBoard({
-      snapshot,
-      moves: [{ userId, to: OFF }],
-      leaveReason: `Stood down by ${c.get('user').fullName}`,
-    })
+    const change = await changeBoard({ snapshot, moves: [{ userId, to: OFF }] })
 
     return c.json({ closed: seated, revoked: change.revoked })
   },
@@ -1276,15 +1263,16 @@ officer.delete(
 /**
  * The whole board at once: rotation day.
  *
- * The body is the board as it should be, seat by seat. Anybody on today's board who isn't in it leaves; anybody new joins; anybody
- * moving seats keeps their old term in the archive. All of it, roles included, is one
- * transaction, so there is never a moment with half a board.
+ * The body is the board as it should be, seat by seat. Anybody on today's board who isn't
+ * in it leaves; anybody new joins; anybody else moves seats. All of it, roles included, is
+ * one transaction, so there is never a moment with half a board. The past officers list
+ * isn't touched.
  *
  * `expected` is the board the page planned against. If anything has moved since, the
  * answer is a 409 rather than a plan applied to a board it wasn't made for.
  *
- * An open term with no account behind it (the officers desk can enter those) is named
- * by `termId`, and can only keep its seat or leave.
+ * A seat held by somebody with no account (an old row, or an account since deleted) is
+ * named by `termId`, and can only keep its seat or leave.
  */
 const boardEntry = z
   .object({
@@ -1316,7 +1304,6 @@ officer.post(
   validate('json', handoverBody),
   async (c) => {
     const { expected, board } = c.req.valid('json')
-    const by = c.get('user')
     const snapshot = await readBoard()
 
     if (!sameBoard(snapshot, expected)) {
@@ -1344,7 +1331,7 @@ officer.post(
         if (!term || term.userId !== null || term.position !== entry.position) {
           throw new HTTPException(400, {
             message:
-              'Somebody with no account here can only keep the seat they hold or leave. Move them on the officers desk.',
+              'Somebody with no account here can only keep the seat they hold or leave.',
           })
         }
 
@@ -1391,12 +1378,7 @@ officer.post(
       })
     }
 
-    const change = await changeBoard({
-      snapshot,
-      moves,
-      endTerms,
-      leaveReason: `Left in a handover by ${by.fullName}`,
-    })
+    const change = await changeBoard({ snapshot, moves, endTerms })
 
     const desk = await readDesk()
 

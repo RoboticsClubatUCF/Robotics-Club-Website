@@ -101,21 +101,6 @@ model User {
   /// answer to "where can people find me", and it needs nobody's permission.
   profileUrl                String?   @map("profile_url")
   active                    Boolean   @default(true)
-  /// Whether the club's Discord Officer Alumni role says this person used to run the club. It is
-  /// what `/members?status=alumni` answers with.
-  ///
-  /// Deliberately not `active`, and the two must never be merged. `active` is "still around", and
-  /// `membershipUpdateFor` sets it back to `true` every time somebody pays — so a Discord sweep
-  /// writing that column would be a second owner of it, and the two would overwrite each other
-  /// every ten minutes with nothing in any log to say so. They are also different facts: a former
-  /// president who still pays dues is a current member and an officer alumnus, which one boolean
-  /// cannot say.
-  ///
-  /// Discord owns it and nothing else writes it — `syncOfficerAlumni` in
-  /// `src/discord/discordAlumni.ts`, in the same direction as `discordOfficers.ts`: the club marks
-  /// its alumni in Discord and the site follows. There is no officer control for it on purpose; a
-  /// second answer would be overwritten within ten minutes.
-  officerAlumnus            Boolean   @default(false) @map("officer_alumnus")
   joinedAt                  DateTime? @map("joined_at")
   /// When this person agreed to the member acknowledgement — the club's safety, equipment, conduct
   /// and dues rules, accepted while creating an account. Stored rather than merely required because
@@ -184,26 +169,24 @@ model User {
   emailChange       EmailChange?
   memberSurvey      MemberSurvey?
   duesPayments      DuesPayment[]
-  grantedDues       DuesPayment[]     @relation("grantedDues")
-  createdEvents     Event[]           @relation("createdEvents")
+  grantedDues       DuesPayment[]           @relation("grantedDues")
+  createdEvents     Event[]                 @relation("createdEvents")
   storedFiles       StoredFile[]
   printRequests     PrintRequest[]
   printCredit       PrintCredit[]
-  decidedPrints     PrintRequest[]    @relation("decidedPrints")
-  printQueueGrants  User[]            @relation("printQueueGrants")
+  decidedPrints     PrintRequest[]          @relation("decidedPrints")
+  printQueueGrants  User[]                  @relation("printQueueGrants")
   loans             EquipmentLoan[]
-  decidedLoans      EquipmentLoan[]   @relation("decidedLoans")
+  decidedLoans      EquipmentLoan[]         @relation("decidedLoans")
   officerTerms      OfficerTerm[]
-  termOverrides     TermOverride[]    @relation("termOverrides")
-  labChanges        LabStatus[]       @relation("labChanges")
+  pastOfficers      PastOfficer[]
+  termOverrides     TermOverride[]          @relation("termOverrides")
+  labChanges        LabStatus[]             @relation("labChanges")
   documentsAuthored ProjectDocumentAuthor[]
   slicerProfiles    SlicerProfile[]
   slicerTraining    SlicerTraining?
 
   @@index([active])
-  // The alumni chip on `/members` selects on this alone, and it is a couple of
-  // dozen rows out of hundreds — the shape an index is actually for.
-  @@index([officerAlumnus])
   // Matches the default roster query: filter on active, sort by role then name.
   @@index([active, role, fullName])
   // The trial sweep's candidate query: everyone still unpaid as of now.
@@ -223,23 +206,17 @@ model OfficerSeat {
   @@map("officer_seats")
 }
 
-/// An open term seats its holder on the board. Closed terms record the club's history.
+/// Who sits in which seat on today's board. Leaving the board deletes the row; nothing here
+/// becomes history. The past officers list is `PastOfficer`, kept by hand.
 model OfficerTerm {
-  id          String           @id @default(uuid(7))
-  /// Only historical terms may lack a named seat.
-  position    String?
-  seat        OfficerSeat?     @relation(fields: [position], references: [position], onDelete: Restrict)
-  startedAt   DateTime         @map("started_at")
-  endedAt     DateTime?        @map("ended_at")
-  /// Why it ended, in words, for the officer reading the archive later: who succeeded them, which
-  /// seat they moved to, or who stood them down.
-  endedReason String?          @map("ended_reason")
-  /// Who held it. The record, not a cache of `user.fullName` — see above.
-  fullName    String           @map("full_name")
-  /// A headshot from that year, if the club kept one. The route falls back to the linked roster
-  /// entry's photo, so an officer is shown as they were then when there is a picture of it and as
-  /// they are now when there is not.
-  photoUrl    String?          @map("photo_url")
+  id        String      @id @default(uuid(7))
+  position  String
+  seat      OfficerSeat @relation(fields: [position], references: [position], onDelete: Restrict)
+  startedAt DateTime    @map("started_at")
+  /// Who holds it, copied from the account when they were seated.
+  fullName  String      @map("full_name")
+  /// A headshot for the landing page's board, used only when the account has none.
+  photoUrl  String?     @map("photo_url")
 
   userId String? @map("user_id")
   user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
@@ -248,12 +225,36 @@ model OfficerTerm {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([userId])
-  /// The board: open terms, in seat order. `endedAt` leads because null is what
-  /// the query filters on.
-  @@index([endedAt, position])
-  /// The archive: newest first.
-  @@index([startedAt])
+  @@index([position])
   @@map("officer_terms")
+}
+
+/// One person on `/officers`, the past officers list. Officers edit it by hand on that page;
+/// nothing on the board, a sweep or Discord writes here.
+model PastOfficer {
+  id        String  @id @default(uuid(7))
+  /// The heading they're listed under, such as "2024–2025". Free text; the page groups rows
+  /// with the same term, newest first by the first year it names.
+  term      String
+  /// Free text: past boards had seats today's doesn't.
+  position  String
+  /// Typed rather than read through `user`, so renaming an account doesn't rewrite history.
+  fullName  String  @map("full_name")
+  /// Optional. A linked account supplies the profile link and its photo, which wins over this
+  /// row's.
+  /// Linking also files the person under ALUMNI on `/members`.
+  userId    String? @map("user_id")
+  user      User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  photoUrl  String? @map("photo_url")
+  /// Lowest first inside the term.
+  sortOrder Int     @map("sort_order")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([term, sortOrder])
+  @@index([userId])
+  @@map("past_officers")
 }
 
 // ------------------------------------------------------------------ projects
@@ -2171,12 +2172,12 @@ model PrintCredit {
   userId String @map("user_id")
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  kind        PrintCreditKind
-  status      PrintCreditStatus
+  kind          PrintCreditKind
+  status        PrintCreditStatus
   /// Positive for a top-up, negative for a charge.
-  amountCents Int               @map("amount_cents")
+  amountCents   Int               @map("amount_cents")
   /// Refunded at Stripe on a top-up (the dashboard, read back by the webhook).
-  refundedCents Int             @default(0) @map("refunded_cents")
+  refundedCents Int               @default(0) @map("refunded_cents")
 
   /// A charge's print and the grams past the allowance it paid for. `SetNull` keeps the line when
   /// a request row goes.

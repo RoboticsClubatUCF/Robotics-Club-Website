@@ -9,10 +9,11 @@ import { membershipStanding } from './semester.js'
  *
  * The board is kept by hand under Officer. Nothing reads Discord to decide who is on it,
  * and nothing about a board change touches or mentions Discord: the club's Officers role is
- * the club's business there.
+ * the club's business there. Nor does a board change touch the past officers list, which is
+ * kept by hand on its own desk.
  *
- * Holding an open term in any seat but faculty advisor makes somebody an `OFFICER`. Losing
- * the last such term hands them back to whatever their dues say. Every board write goes
+ * Holding a seat in anything but faculty advisor makes somebody an `OFFICER`. Losing
+ * the last such seat hands them back to whatever their dues say. Every board write goes
  * through `changeBoard`, so the seat and the desks move in one transaction and can't drift
  * apart the way they did when one was set in Prisma Studio and the other on the desk.
  *
@@ -55,7 +56,7 @@ export async function standingRole(
   return standing.duesRequired ? UserRole.GUEST : UserRole.MEMBER
 }
 
-/** An open term as a plan is made against it. */
+/** A seat on today's board as a plan is made against it. */
 export type OpenTerm = {
   id: string
   userId: string | null
@@ -66,14 +67,12 @@ export type OpenTerm = {
 
 /** Today's board. Plans are made against this and `changeBoard` checks it hasn't moved. */
 export async function readBoard(): Promise<OpenTerm[]> {
-  const terms = await prisma.officerTerm.findMany({
-    where: { endedAt: null },
+  return prisma.officerTerm.findMany({
     select: { id: true, userId: true, position: true, startedAt: true, fullName: true },
   })
-  return terms.flatMap((term) => term.position === null ? [] : [{ ...term, position: term.position }])
 }
 
-const fingerprint = (terms: { id: string; position: string | null }[]) =>
+const fingerprint = (terms: { id: string; position: string }[]) =>
   terms
     .map((term) => JSON.stringify([term.id, term.position]))
     .sort()
@@ -82,8 +81,8 @@ const fingerprint = (terms: { id: string; position: string | null }[]) =>
 /** Whether a plan was made against the board as it stands. Compares seats as well as terms,
     because a seat moved in place keeps its term id. */
 export const sameBoard = (
-  a: { id: string; position: string | null }[],
-  b: { id: string; position: string | null }[],
+  a: { id: string; position: string }[],
+  b: { id: string; position: string }[],
 ) => fingerprint(a) === fingerprint(b)
 
 export const OFF = Symbol('off the board')
@@ -110,35 +109,27 @@ export type BoardChangeResult = {
 }
 
 /**
- * A seat taken less than a day ago is still being decided, so moving it corrects the term in
- * place. Anything older is history: the term closes and a new one opens, so the archive keeps
- * "Vice President, 2025–2026" when that person becomes president.
- */
-const SETTLED_AFTER_MS = 24 * 60 * 60 * 1000
-
-/**
  * Change the board: move people between seats, onto it or off it, and set their role to match.
+ *
+ * Leaving deletes the seat's row and moving rewrites it in place. Nothing here touches the past
+ * officers list, which is kept by hand.
  *
  * `snapshot` is the board the caller planned against. It's read again under a lock, and a
  * difference is a 409 rather than a plan applied to a board it wasn't made for.
  *
- * `endTerms` closes open terms with no account behind them (the officers desk can enter those),
- * which a `Move` can't name.
+ * `endTerms` removes seats with no account behind them, which a `Move` can't name.
  *
- * Nobody outside `moves` is touched, role or term.
+ * Nobody outside `moves` is touched, role or seat.
  */
 export async function changeBoard({
   snapshot,
   moves,
   endTerms = [],
-  leaveReason,
   now = new Date(),
 }: {
   snapshot: OpenTerm[]
   moves: Move[]
   endTerms?: string[]
-  /** Why a term ends when its holder leaves and nobody takes the seat. */
-  leaveReason: string
   now?: Date
 }): Promise<BoardChangeResult> {
   const ids = moves.map((move) => move.userId)
@@ -207,13 +198,9 @@ export async function changeBoard({
     revoked: [],
   }
 
-  const why = (position: string, holder: string) => {
-    const successor = seated.get(position)
-
-    if (successor === undefined) return leaveReason
-
-    result.succeeded.push(holder)
-    return `Succeeded by ${successor}`
+  /** Note who was replaced rather than simply left, so the page can say so. */
+  const leaves = (position: string, holder: string) => {
+    if (seated.has(position)) result.succeeded.push(holder)
   }
 
   await prisma.$transaction(async (tx) => {
@@ -222,7 +209,6 @@ export async function changeBoard({
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(7340211)`
 
     const fresh = await tx.officerTerm.findMany({
-      where: { endedAt: null },
       select: { id: true, position: true },
     })
 
@@ -235,10 +221,8 @@ export async function changeBoard({
     for (const term of snapshot) {
       if (term.userId !== null || !ending.has(term.id)) continue
 
-      await tx.officerTerm.update({
-        where: { id: term.id },
-        data: { endedAt: now, endedReason: why(term.position, term.fullName) },
-      })
+      await tx.officerTerm.delete({ where: { id: term.id } })
+      leaves(term.position, term.fullName)
     }
 
     for (const person of people) {
@@ -250,10 +234,8 @@ export async function changeBoard({
 
       if (to === OFF) {
         for (const term of mine) {
-          await tx.officerTerm.update({
-            where: { id: term.id },
-            data: { endedAt: now, endedReason: why(term.position, person.fullName) },
-          })
+          await tx.officerTerm.delete({ where: { id: term.id } })
+          leaves(term.position, person.fullName)
         }
 
         if (mine.length > 0) result.left.push(asPerson(person))
@@ -271,28 +253,10 @@ export async function changeBoard({
           })
           result.joined.push(asPerson(person))
         } else if (term.position !== to) {
-          if (now.getTime() - term.startedAt.getTime() < SETTLED_AFTER_MS) {
-            await tx.officerTerm.update({
-              where: { id: term.id },
-              data: { position: to },
-            })
-          } else {
-            await tx.officerTerm.update({
-              where: { id: term.id },
-              data: {
-                endedAt: now,
-                endedReason: `Moved to ${seatName(to)}`,
-              },
-            })
-            await tx.officerTerm.create({
-              data: {
-                userId: person.id,
-                fullName: person.fullName,
-                position: to,
-                startedAt: now,
-              },
-            })
-          }
+          await tx.officerTerm.update({
+            where: { id: term.id },
+            data: { position: to },
+          })
           result.moved.push(asPerson(person))
         }
       }

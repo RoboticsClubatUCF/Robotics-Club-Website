@@ -7,7 +7,7 @@ import type { ApiOfficerTerm, OfficerPosition } from '../../lib/api/api'
 import { stubFetch, stubFetchNetworkError, stubFetchPending } from '../../test/stubFetch'
 
 /**
- * The section's "Past officers" link is a `<Link>` — the archive is a real
+ * The section's "Past officers" link is a `<Link>` — `/officers` is a real
  * route, unlike the `/members` page the header used to point at — and a `<Link>`
  * throws outside a router. Same helper, same reason, as `SiteNav.test.tsx`.
  */
@@ -31,20 +31,14 @@ const SEATS = [
   'FACULTY_ADVISOR',
 ] as const
 
-/**
- * An open term, which is what `GET /api/officers` answers with. The board is a
- * tenure with dates rather than a column on a person — that is what lets an
- * admin sit on it, and what puts somebody who leaves on `/officers` rather than
- * nowhere at all.
- */
+/** One seat on today's board, which is what `GET /api/officers` answers with. */
 const officer = (
-  position: OfficerPosition | null,
+  position: OfficerPosition,
   over: Partial<ApiOfficerTerm> = {},
 ): ApiOfficerTerm => ({
-  id: position ?? 'seatless',
+  id: position,
   position,
   startedAt: '2025-08-01T00:00:00.000Z',
-  endedAt: null,
   fullName: 'Jordan Ellis',
   photoUrl: null,
   profileUrl: null,
@@ -107,38 +101,6 @@ describe('OfficersSection', () => {
     expect(screen.getAllByText('Seat open')).toHaveLength(7)
   })
 
-  /**
-   * An officer with no seat is on the board. This is the other thing the fixed eight made
-   * impossible: the Discord sync promotes somebody the moment they carry the role, and until an
-   * officer gives them a chair they held no position — so a real officer was invisible here while
-   * being an officer everywhere else.
-   */
-  it('draws an officer who holds no named seat', async () => {
-    stub([
-      officer('PRESIDENT'),
-      officer(null, { id: 'x1', fullName: 'Newly Promoted' }),
-    ])
-
-    render(<OfficersSection />)
-    await screen.findByText('Newly Promoted')
-
-    // Eight seats plus the one person waiting for one.
-    expect(screen.getAllByRole('listitem')).toHaveLength(9)
-    expect(screen.getByText('Officer')).toBeInTheDocument()
-  })
-
-  /** Last, not in amongst the seated: a card between two named seats reads as
-      holding whichever one came above it. */
-  it('puts the seatless after the seats', async () => {
-    stub([officer('PRESIDENT'), officer(null, { id: 'x1', fullName: 'Newly Promoted' })])
-
-    render(<OfficersSection />)
-    await screen.findByText('Newly Promoted')
-
-    const cards = screen.getAllByRole('listitem')
-    expect(cards.at(-1)!.textContent).toContain('Newly Promoted')
-  })
-
   it('puts each officer in their own seat', async () => {
     stub([
       officer('PRESIDENT', { fullName: 'Jordan Ellis' }),
@@ -174,9 +136,9 @@ describe('OfficersSection', () => {
   /**
    * The header used to read "Full roster" and point at `/members`, which is
    * still an empty file and still 404s. This one points at a page that exists,
-   * and it is the archive's only entrance from the front of the site.
+   * and it is the past officers page's only entrance from the front of the site.
    */
-  it('sends the header link to the archive', async () => {
+  it('sends the header link to the past officers page', async () => {
     stub([officer('PRESIDENT')])
 
     render(<OfficersSection />)
@@ -201,9 +163,7 @@ describe('OfficersSection', () => {
 
     const caption = screen.getByText('President').closest('figcaption')!
     expect(caption.textContent).toBe('PresidentJordan Ellis')
-    // The board prints no dates, and the archive does. That asymmetry is the
-    // point: here only some officers would have a span worth reading, and a
-    // field set on some cards and not others is a table of exceptions.
+    // The board prints no dates.
     expect(caption.textContent).not.toMatch(/2019/)
   })
 
@@ -262,7 +222,7 @@ describe('OfficersSection', () => {
     expect(link).toHaveAttribute('href', 'https://github.com/jordan')
 
     // Seven empty chairs and an officer who gave no link: no other anchor in
-    // the grid. The section's own header link to the archive is outside it.
+    // the grid. The section's own header link to /officers is outside it.
     expect(screen.queryByRole('link', { name: /Owen Castellanos/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Seat open/ })).not.toBeInTheDocument()
   })
