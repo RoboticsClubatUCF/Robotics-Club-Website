@@ -10,7 +10,7 @@
 ARG ORCA_VERSION=2.4.2
 ARG ORCA_SHA256=d12fb8c8eac1aecd2dfb6377acd48f994f8fa439ed5292fa532dd82880f029fd
 
-FROM ubuntu:24.04 AS orca
+FROM ubuntu:24.10 AS orca
 ARG ORCA_VERSION
 ARG ORCA_SHA256
 RUN apt-get update \
@@ -34,7 +34,7 @@ COPY prisma.config.ts ./
 COPY prisma ./prisma
 RUN npx prisma generate
 
-FROM ubuntu:24.04 AS runtime
+FROM ubuntu:24.10 AS runtime
 ENV DEBIAN_FRONTEND=noninteractive
 # What the 2.4.2 binary links against. No X server: the CLI slices and exports without a display.
 RUN apt-get update \
