@@ -7,6 +7,7 @@ import { PartnersSection } from '../../components/home/PartnersSection'
 import { FaqSection } from '../../components/home/FaqSection'
 import type { ApiFrontPage } from '../../lib/api/api'
 import { useApi } from '../../lib/api/useApi'
+import { useScrollToHash } from '../../lib/useScrollToHash'
 
 /**
  * The landing page: hero → stat strip → sponsors → calendar → officers → partner programs → FAQ.
@@ -34,6 +35,7 @@ import { useApi } from '../../lib/api/useApi'
  */
 export function HomePage() {
   const copy = useApi<ApiFrontPage>('/front-page')
+  useScrollToHash()
 
   return (
     <>

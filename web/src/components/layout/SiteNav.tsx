@@ -239,8 +239,9 @@ function MenuList({
  *
  * Anything carrying a hash stays a plain `<a>`. Those go to a section of the front page,
  * and the browser's own handling is the thing that works: from the front page it's an
- * in-page scroll, from anywhere else a load that lands on the right section. React Router
- * would take over the navigation and then not scroll anywhere. An absolute URL leaves the
+ * in-page scroll, from anywhere else a full load that `useScrollToHash` on the front page
+ * carries to the section. React Router would take over the navigation and then not scroll
+ * anywhere. An absolute URL leaves the
  * site, so it's a plain `<a>` too.
  */
 function NavAnchor({
