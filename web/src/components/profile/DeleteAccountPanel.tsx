@@ -87,7 +87,7 @@ export function DeleteAccountPanel({ fullName }: { fullName: string }) {
       </ul>
 
       <p className={`${noteClass} mb-4`}>
-        Terms you served on the officer board stay in the club&rsquo;s archive.
+        Your name stays on the past officers page if it&rsquo;s there.
         Rejoining later means signing up again from scratch.
       </p>
 

@@ -35,11 +35,12 @@ const clearWindows = () =>
   prisma.rateLimit.deleteMany({ where: { key: { startsWith: 'officer:' } } })
 
 const clearRows = async () => {
-  // Terms before their people: `userId` is `SetNull`, and an orphaned closed term
-  // would land on the public archive.
+  // Terms before their people: `userId` is `SetNull`, and an orphaned seat would stay
+  // on the board.
   await prisma.officerTerm.deleteMany({
     where: { user: { email: { startsWith: PREFIX } } },
   })
+  await prisma.pastOfficer.deleteMany({ where: { term: { startsWith: PREFIX } } })
   await prisma.project.deleteMany({ where: { slug: { startsWith: PREFIX } } })
   await prisma.user.deleteMany({ where: { email: { startsWith: PREFIX } } })
 }
@@ -136,14 +137,8 @@ describe('PATCH /api/officer/members/:id/title', () => {
   })
 
   it("can give a former officer a seat they held, with its years", async () => {
-    await prisma.officerTerm.create({
-      data: {
-        userId: memberId,
-        fullName: 'Title Member',
-        position: 'SECRETARY',
-        startedAt: new Date('2021-08-20T00:00:00.000Z'),
-        endedAt: new Date('2022-05-05T00:00:00.000Z'),
-      },
+    await prisma.pastOfficer.create({
+      data: { term: `${PREFIX} 2021–2022`, position: 'Secretary', fullName: 'Title Member', userId: memberId, sortOrder: 0 },
     })
 
     expect((await setTitle(officerCookie, memberId, 'Secretary, 2021–2022')).status).toBe(200)

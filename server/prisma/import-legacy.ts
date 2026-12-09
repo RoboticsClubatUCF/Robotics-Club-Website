@@ -185,6 +185,7 @@ async function clearSeedData(tx: typeof prisma): Promise<Record<string, number>>
   // first would leave the invented officers on the public archive for ever,
   // detached from anything that says where they came from.
   counts.officerTerms = (await tx.officerTerm.deleteMany({})).count
+  counts.pastOfficers = (await tx.pastOfficer.deleteMany({})).count
   counts.posts = (await tx.post.deleteMany({})).count
   counts.sponsors = (await tx.sponsor.deleteMany({})).count
   // Cascades images, links, teams, project members and

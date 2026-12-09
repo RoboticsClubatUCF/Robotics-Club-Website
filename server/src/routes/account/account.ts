@@ -711,14 +711,14 @@ account.delete(
     }
 
     const seat = await prisma.officerTerm.findFirst({
-      where: { userId: me.id, endedAt: null },
+      where: { userId: me.id },
       select: { id: true },
     })
 
     if (seat) {
       throw new HTTPException(409, {
         message:
-          'You are still on the officer board. Ask the board to stand you down first — that closes your term and keeps it in the club archive.',
+          'You are still on the officer board. Ask the board to stand you down first.',
       })
     }
 

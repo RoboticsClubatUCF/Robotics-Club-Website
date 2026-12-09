@@ -36,12 +36,20 @@ type Member = {
   active: boolean
   officerAlumnus: boolean
 }
-/** Both officer routes answer with this — they are one table split on `endedAt`. */
+/** A seat on today's board. */
 type OfficerTerm = {
   id: string
-  position: string | null
+  position: string
   startedAt: string
-  endedAt: string | null
+  fullName: string
+  photoUrl: string | null
+  profileUrl: string | null
+}
+/** Somebody on the past officers list. */
+type PastOfficerRow = {
+  id: string
+  term: string
+  position: string
   fullName: string
   photoUrl: string | null
   profileUrl: string | null
@@ -77,19 +85,6 @@ const get = async <T>(path: string): Promise<T> => {
 }
 
 const sameDay = (a: string, b: string) => a.slice(0, 10) === b.slice(0, 10)
-
-/**
- * Which academic year a term began in, August to August.
- *
- * Written out here rather than imported so it's an independent statement of the rule: the
- * route windows on this in SQL and `web/src/lib/officerTerms.ts` groups on it in the
- * browser, and a test sharing an implementation with either couldn't notice them drifting.
- * UTC, because midnight on 1 August is the previous July in Orlando.
- */
-const academicYearOf = (iso: string): number => {
-  const at = new Date(iso)
-  return at.getUTCMonth() >= 7 ? at.getUTCFullYear() : at.getUTCFullYear() - 1
-}
 
 afterAll(async () => {
   await prisma.$disconnect()
@@ -411,23 +406,16 @@ describe('GET /api/officers', () => {
     expect(new Set(seats).size).toBe(seats.length)
   })
 
-  /**
-   * Open terms only, and that's the definition of the board. A closed one appearing here
-   * would put somebody who left back in a chair.
-   */
-  it('answers with open terms and nothing else', async () => {
+  it('answers with dated seats', async () => {
     const { officers } = await get<Board>('/api/officers')
 
     expect(officers.length).toBeGreaterThan(0)
-    for (const term of officers) {
-      expect(term.endedAt).toBeNull()
-      expect(Date.parse(term.startedAt)).not.toBeNaN()
-    }
+    for (const term of officers) expect(Date.parse(term.startedAt)).not.toBeNaN()
   })
 
   it('includes a named seat on every open term', async () => {
     const { officers, seats } = await get<Board>('/api/officers')
-    expect(officers.every((term) => term.position !== null && seats.includes(term.position))).toBe(true)
+    expect(officers.every((term) => seats.includes(term.position))).toBe(true)
   })
 
   /**
@@ -462,208 +450,109 @@ describe('GET /api/officers', () => {
   })
 })
 
-/** The archive answers `{ terms, older }` — a window, not the whole table. */
-type Archive = { terms: OfficerTerm[]; older: number }
+/** The past officers list answers `{ officers, older }`: a window, not the whole table. */
+type PastList = { officers: PastOfficerRow[]; older: number }
 
 describe('GET /api/officers/past', () => {
   /**
-   * The archive's own fixture, because the archive can legitimately be empty.
-   *
-   * It wasn't, once: the seed invented fifteen past terms and every assertion leaned on
-   * them. The club's real database has no officer history at all — the old site recorded who
-   * held a seat now and never who had — so after the import there's a full board and an
-   * empty archive.
-   *
-   * Making the test conditional would have been the smaller change and the wrong one: a case
-   * that skips itself when the table is empty stops checking the thing it's named after.
+   * Its own fixture, because the list can legitimately be empty. The 1990 term is older than
+   * anything real, so it sits outside the default window and `older` has something to count.
    */
-  const ARCHIVED = 'test-content-archive-officer'
+  const TERM = '1990–1991 test-content-past'
+  const EMAIL = 'test-content-past@ucf.edu'
+  const clear = async () => {
+    await prisma.pastOfficer.deleteMany({ where: { term: TERM } })
+    await prisma.user.deleteMany({ where: { email: EMAIL } })
+  }
+
+  let linkedId = ''
+  let unlinkedId = ''
 
   beforeEach(async () => {
-    await prisma.officerTerm.deleteMany({ where: { fullName: ARCHIVED } })
-    await prisma.officerTerm.create({
-      data: {
-        fullName: ARCHIVED,
-        position: 'PRESIDENT',
-        // Long enough ago to be outside the two-year default window, so the `older` count
-        // has something to count and the windowing cases aren't asserting against zero.
-        startedAt: new Date('2019-08-01T00:00:00Z'),
-        endedAt: new Date('2020-05-31T00:00:00Z'),
-      },
+    await clear()
+    const user = await prisma.user.create({
+      data: { fullName: 'Past Linked', email: EMAIL, photoUrl: '/uploads/test-account.png' },
+      select: { id: true },
     })
+    // Created out of order, so the list has to read `sortOrder` to get them right.
+    linkedId = (
+      await prisma.pastOfficer.create({
+        data: {
+          term: TERM,
+          position: 'Treasurer',
+          fullName: 'Past Linked',
+          userId: user.id,
+          photoUrl: '/uploads/test-row.png',
+          sortOrder: 1,
+        },
+      })
+    ).id
+    unlinkedId = (
+      await prisma.pastOfficer.create({
+        data: {
+          term: TERM,
+          position: 'President',
+          fullName: 'Past Unlinked',
+          photoUrl: '/uploads/test-row.png',
+          sortOrder: 0,
+        },
+      })
+    ).id
   })
 
-  afterAll(async () => {
-    await prisma.officerTerm.deleteMany({ where: { fullName: ARCHIVED } })
-  })
+  afterAll(clear)
 
-  /**
-   * Two academic years by default, and the rest is still reachable. A window that couldn't
-   * be widened would make the archive a claim the site doesn't keep, and `older` is what
-   * tells the page there's more.
-   */
-  it('windows to the two most recent years, and says how much is outside', async () => {
+  it('windows to the two newest terms, and says how much is outside', async () => {
     const [windowed, everything] = await Promise.all([
-      get<Archive>('/api/officers/past'),
-      get<Archive>('/api/officers/past?all=1'),
+      get<PastList>('/api/officers/past'),
+      get<PastList>('/api/officers/past?all=1'),
     ])
 
     expect(everything.older).toBe(0)
-    expect(windowed.terms.length).toBeLessThanOrEqual(everything.terms.length)
-    expect(windowed.terms.length + windowed.older).toBe(everything.terms.length)
-
-    // At most two distinct academic years in the default window.
-    const years = new Set(windowed.terms.map((term) => academicYearOf(term.startedAt)))
-    expect(years.size).toBeLessThanOrEqual(2)
+    expect(windowed.officers.length + windowed.older).toBe(everything.officers.length)
+    expect(new Set(windowed.officers.map((row) => row.term)).size).toBeLessThanOrEqual(2)
+    expect(windowed.officers.length).toBeGreaterThan(0)
   })
 
-  /**
-   * The window counts years that exist, not years off the clock. A club that hasn't rotated
-   * since 2025 would get an empty page from a window measured against today, which is the
-   * one thing a default must never do.
-   */
-  it('never comes back empty while the archive has anything in it', async () => {
-    const everything = await get<Archive>('/api/officers/past?all=1')
-    if (everything.terms.length === 0) return
-
-    const windowed = await get<Archive>('/api/officers/past')
-    expect(windowed.terms.length).toBeGreaterThan(0)
+  it('narrows further when asked for one term', async () => {
+    const one = await get<PastList>('/api/officers/past?years=1')
+    expect(new Set(one.officers.map((row) => row.term)).size).toBe(1)
   })
 
-  it('narrows further when asked for one year', async () => {
-    const one = await get<Archive>('/api/officers/past?years=1')
-    const years = new Set(one.terms.map((term) => academicYearOf(term.startedAt)))
+  it('comes back newest term first, in the order officers set inside a term', async () => {
+    const { officers } = await get<PastList>('/api/officers/past?all=1')
 
-    expect(years.size).toBeLessThanOrEqual(1)
-  })
-  /**
-   * The seat order the board is drawn in is the enum's declaration order, and Postgres sorts
-   * an enum by exactly that — which is why neither this route nor the page carries a lookup
-   * table of ranks. Asserted against `/api/officers`, because that route leans on the same
-   * property and the two must not be able to disagree.
-   */
-  it('comes back newest first, in board order inside a start date', async () => {
-    const [archive, board] = await Promise.all([
-      get<Archive>('/api/officers/past?all=1').then((a) => a.terms),
-      get<Board>('/api/officers').then((b) => b.officers),
-    ])
+    const terms = officers.map((row) => row.term).filter((term, i, all) => all[i - 1] !== term)
+    // Each term is one run: a term appearing twice would split its heading.
+    expect(new Set(terms).size).toBe(terms.length)
+    expect(terms.at(-1)).toBe(TERM)
 
-    // The seat ranking is read off the board rather than written down here, because it's the
-    // enum's declaration order and Postgres sorts on that.
-    const rank = new Map(board.map((term, index) => [term.position, index]))
-
-    for (const [index, term] of archive.entries()) {
-      const previous = archive[index - 1]
-      if (!previous) continue
-
-      const a = Date.parse(previous.startedAt)
-      const b = Date.parse(term.startedAt)
-      if (a !== b) {
-        expect(a).toBeGreaterThan(b)
-        continue
-      }
-
-      // Same start, different end: the longer term sorts first. This is the advisor who held
-      // a seat across four years landing above the president who held one for two from the
-      // same August.
-      const endA = Date.parse(previous.endedAt ?? '')
-      const endB = Date.parse(term.endedAt ?? '')
-      if (endA !== endB) {
-        expect(endA).toBeGreaterThan(endB)
-        continue
-      }
-
-      // Same span: board order, skipped when the board does not currently hold
-      // both seats.
-      const seatA = rank.get(previous.position)
-      const seatB = rank.get(term.position)
-      if (seatA !== undefined && seatB !== undefined) {
-        expect(seatA).toBeLessThanOrEqual(seatB)
-      }
-    }
+    const mine = officers.filter((row) => row.term === TERM).map((row) => row.id)
+    expect(mine).toEqual([unlinkedId, linkedId])
   })
 
-  /**
-   * The archive is a different table from the board, not a filter on it. If this ever comes
-   * back as roster entries, `officerPosition` is being read as history again — which it
-   * can't be, because it's unique.
-   */
-  it('answers with terms rather than with people', async () => {
-    const { terms: archive } = await get<Archive>('/api/officers/past?all=1')
+  it('answers with exactly the fields the page draws', async () => {
+    const { officers } = await get<PastList>('/api/officers/past?all=1')
 
-    expect(archive.length).toBeGreaterThan(0)
-    for (const term of archive) {
-      expect(Object.keys(term).sort()).toEqual([
-        'endedAt',
+    for (const row of officers) {
+      expect(Object.keys(row).sort()).toEqual([
         'fullName',
         'id',
         'photoUrl',
         'position',
         'profileUrl',
-        'startedAt',
+        'term',
       ])
-      // A term nobody held, one still open, or one that ended before it began is a row that
-      // got in past the page rather than through it.
-      expect(term.fullName.trim().length).toBeGreaterThan(0)
-      expect(term.endedAt).not.toBeNull()
-      expect(Date.parse(term.endedAt ?? '')).toBeGreaterThanOrEqual(
-        Date.parse(term.startedAt),
-      )
     }
   })
 
-  it('never returns an email or a password hash', async () => {
-    const { terms } = await get<Archive>('/api/officers/past?all=1')
-    for (const term of terms) {
-      expect(term).not.toHaveProperty('email')
-      expect(term).not.toHaveProperty('passwordHash')
-      // The linked roster entry is read for a headshot and a profile link, and
-      // for nothing else.
-      expect(term).not.toHaveProperty('user')
-      expect(term).not.toHaveProperty('userId')
-    }
-  })
+  it('prefers the linked account photo, and keeps the row photo where there is none', async () => {
+    const { officers } = await get<PastList>('/api/officers/past?all=1')
 
-  /**
-   * The route settles which of the two photos answered so the browser never has to, and the
-   * account's is the one that wins. A photograph filed against one term is a copy nothing
-   * keeps up to date; the account's is the picture its owner can change. The term's own is
-   * the fallback, which still answers for the archive rows with nobody behind them.
-   */
-  it('prefers the linked account photo over the one stored on the term', async () => {
-    const linked = await prisma.officerTerm.findFirst({
-      where: { endedAt: { not: null }, user: { photoUrl: { not: null } } },
-      select: { id: true, user: { select: { photoUrl: true } } },
-    })
-
-    // Nothing to prove if no seeded officer has a photo — none do until real headshots go in,
-    // and a test that demanded one would fail on a fresh clone.
-    if (!linked) return
-
-    const { terms: archive } = await get<Archive>('/api/officers/past?all=1')
-    const term = archive.find((row) => row.id === linked.id)
-
-    expect(term?.photoUrl).toBe(linked.user?.photoUrl)
-  })
-
-  /** A term with no account behind it keeps whatever headshot the row carries, which is most
-      of the archive and the whole reason the column survives. */
-  it('keeps the term headshot where no account is linked', async () => {
-    const unlinked = await prisma.officerTerm.findFirst({
-      where: { endedAt: { not: null }, userId: null, photoUrl: { not: null } },
-      select: { id: true, photoUrl: true },
-    })
-
-    if (!unlinked) return
-
-    const { terms: archive } = await get<Archive>('/api/officers/past?all=1')
-    const term = archive.find((row) => row.id === unlinked.id)
-
-    expect(term?.photoUrl).toBe(unlinked.photoUrl)
-    // Nowhere for it to come from: a link belongs to an account, and a term with no account
-    // has none. Never the term's own column — there is no such column and there shouldn't
-    // be, because a link is a live address rather than a record of a year.
-    expect(term?.profileUrl).toBeNull()
+    expect(officers.find((row) => row.id === linkedId)?.photoUrl).toBe('/uploads/test-account.png')
+    const unlinked = officers.find((row) => row.id === unlinkedId)
+    expect(unlinked?.photoUrl).toBe('/uploads/test-row.png')
+    expect(unlinked?.profileUrl).toBeNull()
   })
 })
 
@@ -964,13 +853,9 @@ describe('GET /api/events with project meetings', () => {
  * The roster's three chips: what ACTIVE MEMBERS narrows to, what ALUMNI means since it
  * stopped meaning `active: false`, and that the two overlap.
  *
- * ALUMNI is the club's Discord Officer Alumni role, mirrored into `User.officerAlumnus`. The
- * fixtures make the two facts different people on purpose, because reading `active` for this
- * is the mistake the column exists to prevent — every payment sets `active` back to true, so
- * it can never mean "used to run the club".
- *
- * No Discord anywhere near this: the sweep writes the column and these tests write it
- * directly, which is the boundary worth testing on this side.
+ * ALUMNI is a linked entry on the past officers list. The fixtures make that and an inactive
+ * account different people on purpose: every payment sets `active` back to true, so it can
+ * never mean "used to run the club".
  */
 /**
  * A term's dates, which the meeting date picker greys days out by.
@@ -1034,17 +919,32 @@ describe('GET /api/members and its three chips', () => {
    * MEMBERS list has to say so — which is the filter, stated by the fixtures rather than
    * assumed by them.
    */
-  const make = (
+  const make = async (
     name: string,
-    extra: { active?: boolean; officerAlumnus?: boolean; role?: UserRole } = {},
-  ) =>
-    prisma.user.create({
+    { alumnus = false, ...extra }: { active?: boolean; alumnus?: boolean; role?: UserRole } = {},
+  ) => {
+    const user = await prisma.user.create({
       data: { fullName: `Roster ${name}`, email: email(name), ...extra },
       select: { id: true },
     })
+    if (alumnus) {
+      await prisma.pastOfficer.create({
+        data: {
+          term: `${PREFIX}2020–2021`,
+          position: 'Secretary',
+          fullName: `Roster ${name}`,
+          userId: user.id,
+          sortOrder: 0,
+        },
+      })
+    }
+    return user
+  }
 
-  const clearRows = () =>
-    prisma.user.deleteMany({ where: { email: { startsWith: PREFIX } } })
+  const clearRows = async () => {
+    await prisma.pastOfficer.deleteMany({ where: { term: { startsWith: PREFIX } } })
+    await prisma.user.deleteMany({ where: { email: { startsWith: PREFIX } } })
+  }
 
   beforeEach(clearRows)
   afterAll(clearRows)
@@ -1053,7 +953,7 @@ describe('GET /api/members and its three chips', () => {
     rows.some((row) => row.fullName === `Roster ${name}`)
 
   it('files officer alumni under alumni and nobody else', async () => {
-    await make('past', { officerAlumnus: true })
+    await make('past', { alumnus: true })
     await make('retired', { active: false })
     await make('current')
 
@@ -1085,13 +985,12 @@ describe('GET /api/members and its three chips', () => {
   })
 
   /**
-   * Somebody can hold the Discord role and be a paid-up member — one of the twenty-seven
-   * people carrying it in the club's guild is also a sitting officer — and both chips list
-   * them. ACTIVE MEMBERS used to negate the flag to keep the two disjoint, which meant
-   * paying dues couldn't put somebody on the list of people who pay dues.
+   * A past officer can also be a paid-up member, and both chips list them. ACTIVE MEMBERS
+   * used to negate the flag to keep the two disjoint, which meant paying dues couldn't put
+   * somebody on the list of people who pay dues.
    */
   it('lists a paid-up officer alumnus under both chips', async () => {
-    await make('both', { officerAlumnus: true, role: UserRole.MEMBER })
+    await make('both', { alumnus: true, role: UserRole.MEMBER })
 
     const alumni = await get<Member[]>('/api/members?status=alumni&limit=1000')
     const current = await get<Member[]>('/api/members?status=active&limit=1000')
@@ -1103,7 +1002,7 @@ describe('GET /api/members and its three chips', () => {
   /** The other half of the overlap: an officer alumnus who stopped paying is still an officer
       alumnus, and isn't in the membership. */
   it('keeps a lapsed officer alumnus under alumni alone', async () => {
-    await make('gone', { officerAlumnus: true })
+    await make('gone', { alumnus: true })
 
     const alumni = await get<Member[]>('/api/members?status=alumni&limit=1000')
     const current = await get<Member[]>('/api/members?status=active&limit=1000')
@@ -1113,7 +1012,7 @@ describe('GET /api/members and its three chips', () => {
   })
 
   it('shows all three under everyone', async () => {
-    await make('past', { officerAlumnus: true })
+    await make('past', { alumnus: true })
     await make('retired', { active: false })
     await make('current')
 

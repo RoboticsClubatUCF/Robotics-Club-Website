@@ -25,7 +25,6 @@ export const PROFILE_PAGES: readonly SubPage[] = [
 export const OFFICER_PAGES: readonly SubPage[] = [
   { label: 'OFFICER BOARD', to: '/dashboard/officer/board' },
   { label: 'HANDOVER', to: '/dashboard/officer/board/handover' },
-  { label: 'ARCHIVE', to: '/dashboard/officer/officers' },
   { label: 'LEADS', to: '/dashboard/officer/leads' },
   { label: 'GRANT MEMBERSHIP', to: '/dashboard/officer/grant' },
   { label: 'TITLES', to: '/dashboard/officer/titles' },

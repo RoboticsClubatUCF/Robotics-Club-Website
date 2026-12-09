@@ -106,11 +106,12 @@ const clearRows = async () => {
     })
   }
 
-  // Terms before their people: `userId` is `SetNull`, and an orphaned closed term would
-  // land on the public archive. The past-seat title case makes one.
+  // Terms before their people: `userId` is `SetNull`, and an orphaned seat would stay on
+  // the board.
   await prisma.officerTerm.deleteMany({
     where: { user: { email: { startsWith: PREFIX } } },
   })
+  await prisma.pastOfficer.deleteMany({ where: { term: { startsWith: PREFIX } } })
   await prisma.user.deleteMany({ where: { email: { startsWith: PREFIX } } })
 }
 
@@ -2341,14 +2342,8 @@ describe("a member's display title", () => {
 
   /** A past seat is allowed as a club title on /members, not on a project's roster. */
   it('refuses a former officer their past seat here', async () => {
-    await prisma.officerTerm.create({
-      data: {
-        userId: paidId,
-        fullName: 'PM Paid',
-        position: 'TREASURER',
-        startedAt: new Date('2022-08-20T00:00:00.000Z'),
-        endedAt: new Date('2023-05-05T00:00:00.000Z'),
-      },
+    await prisma.pastOfficer.create({
+      data: { term: `${PREFIX} 2022–2023`, position: 'Treasurer', fullName: 'PM Paid', userId: paidId, sortOrder: 0 },
     })
 
     expect((await patch({ title: 'Treasurer, 2022–2023' })).status).toBe(400)

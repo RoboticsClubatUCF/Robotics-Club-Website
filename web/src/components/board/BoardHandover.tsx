@@ -183,7 +183,7 @@ export function BoardHandover({
         </p>
         <InfoTip label="Hand over the board">
           Everyone keeps their seat unless you change it. One press swaps the whole board: new
-          officers get the officer desks, leaving ones lose them and move to the officers page.
+          officers get the officer desks and leaving ones lose them.
           The faculty advisor seat comes without desks.
         </InfoTip>
       </div>
@@ -326,8 +326,7 @@ export function BoardHandover({
           <ChangeList changes={changes} />
           {(changes.joining.length > 0 || changes.leaving.length > 0) && (
             <p className="mt-3">
-              Leaving officers lose the officer desks and move to the officers page. New ones
-              get the desks.
+              Leaving officers lose the officer desks. New ones get them.
             </p>
           )}
           {iLoseDesks && (

@@ -1482,10 +1482,7 @@ export type ApiMember = {
   /**
    * Whether this person used to run the club, and what `?status=alumni` selects on.
    *
-   * Two facts collapsed server-side: the club's Discord *Officer Alumni* role, and
-   * a term in the club's own archive that has ended. Either is enough, so a board
-   * typed in from 2011 files those people under ALUMNI without anybody touching
-   * Discord. Collapsed because every reader wants the same OR.
+   * True when an entry on the past officers list is linked to this account.
    *
    * Not `active`, which is above and a different fact: that means "still around"
    * and every dues payment sets it back to true, so somebody can be both.
@@ -1495,27 +1492,18 @@ export type ApiMember = {
 }
 
 /**
- * A tenure on the officer board, as `GET /api/officers` and `GET /api/officers/past`
- * both return it — one table split on `endedAt`, so one shape and the page decides.
+ * A seat on today's board, from `GET /api/officers`.
  *
- * `endedAt` null is what "currently on the board" means. Deliberately not `role`:
- * `UserRole` has one slot per person with `ADMIN` above `OFFICER`, so it can't say
- * "an admin who is also an officer", and a club always has one.
+ * Deliberately not `role`: `UserRole` has one slot per person with `ADMIN` above
+ * `OFFICER`, so it can't say "an admin who is also an officer", and a club always has one.
  *
- * `position` is null for somebody holding no named seat, which is a real state:
- * Discord decides that somebody is an officer, the roles desk decides which chair.
- *
- * `photoUrl` is already resolved server-side against the linked roster entry, and
- * the account's photograph wins — so an officer who changes their picture changes
- * it on the board. `profileUrl` comes off the same account and is null for every
- * term with nobody behind it, which is most of the archive. Dates are ISO strings;
- * `academicYear` in `lib/officerTerms.ts` makes the heading the archive groups by.
+ * `photoUrl` is already resolved server-side against the linked roster entry, and the
+ * account's photograph wins. `profileUrl` comes off the same account.
  */
 export type ApiOfficerTerm = {
   id: string
-  position: OfficerPosition | null
+  position: OfficerPosition
   startedAt: string
-  endedAt: string | null
   fullName: string
   photoUrl: string | null
   profileUrl: string | null
@@ -1535,52 +1523,46 @@ export type ApiOfficerBoard = {
 }
 
 /**
- * The archive, from `GET /api/officers/past`.
- *
- * A window rather than the whole thing: two academic years by default, because a
- * fifty-year club is a few hundred rows and every one carries a headshot the page
- * then asks for. `older` is how many terms fall outside it — a count rather than
- * the rows, because the answer it feeds is a button.
+ * Somebody on the past officers list, from `GET /api/officers/past`. Officers type every
+ * field by hand on `/officers`, so `term` and `position` are free text. `photoUrl` is
+ * resolved the way the board's is: the linked account's wins.
  */
-export type ApiOfficerArchive = {
-  terms: ApiOfficerTerm[]
-  older: number
-  /** The seats this window used, in board order — the chip row, from the data
-      rather than from a list the page keeps. */
-  seats: OfficerPosition[]
+export type ApiPastOfficer = {
+  id: string
+  term: string
+  position: string
+  fullName: string
+  photoUrl: string | null
+  profileUrl: string | null
 }
 
 /**
- * One term as the officers desk sees it, from `GET /api/officer/archive`:
- * `ApiOfficerTerm` plus what a public page has no use for. `endedReason` is the
- * archive's own memory of why a tenure finished.
- *
- * `photoUrl` here is the term's own and is not coalesced against the account,
- * unlike on `ApiOfficerTerm`: this is the page that sets and clears that column, so
- * a fallback would make an empty one look filled and REMOVE look broken.
+ * The list, newest term first. Two terms by default; `older` is how many people fall
+ * outside that, and `?all=1` sends everyone.
  */
-export type ApiArchivedTerm = {
+export type ApiPastOfficers = {
+  officers: ApiPastOfficer[]
+  older: number
+}
+
+/**
+ * One row as officers edit it, from `GET /api/officer/past-officers`. `photoUrl` is the
+ * row's own, not coalesced, so an empty one looks empty and REMOVE means what it says.
+ */
+export type ApiPastOfficerRow = {
   id: string
-  position: OfficerPosition | null
-  startedAt: string
-  endedAt: string | null
-  endedReason: string | null
+  term: string
+  position: string
   fullName: string
   photoUrl: string | null
   user: { id: string; fullName: string; photoUrl: string | null } | null
 }
 
-/**
- * The whole table, from `GET /api/officer/archive`: every tenure the club has
- * recorded, open ones included.
- *
- * Unpaginated, and searched and filtered in the browser with `lib/officerTerms.ts`
- * — the same functions as the public archive this desk writes. `seats` comes from
- * the database rather than from a list here.
- */
-export type ApiOfficerArchiveDesk = {
-  seats: OfficerPosition[]
-  terms: ApiArchivedTerm[]
+/** The whole list in page order, and today's seat names for the position field to suggest.
+    Every write on the same route answers with this too. */
+export type ApiPastOfficerList = {
+  officers: ApiPastOfficerRow[]
+  seats: string[]
 }
 
 /**

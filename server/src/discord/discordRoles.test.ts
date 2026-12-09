@@ -33,7 +33,6 @@ const OTHER_CREW = '900000000000000005'
 const UNMANAGED = '900000000000000099'
 
 const OFFICER_ROLE = '900000000000000006'
-const ALUMNI_ROLE = '900000000000000007'
 /** The club's Print Crew role, which follows a print-queue grant. Not a project's crew role. */
 const PRINT_CREW = '900000000000000008'
 
@@ -43,7 +42,6 @@ const config = vi.hoisted(() => ({
   team: null as string | null,
   crew: null as string | null,
   officer: null as string | null,
-  alumni: null as string | null,
   dry: false,
 }))
 
@@ -64,14 +62,10 @@ vi.mock('./discord.js', async (importOriginal) => ({
   get printCrewRoleId() {
     return config.crew
   },
-  // Neither is written by this sweep — Officers sits above the bot and Officer
-  // Alumni is read-only by design — but both are roles a project must not be
-  // pointed at, so `assertUsableRole` reads them.
+  // Not written by this sweep — Officers sits above the bot — but a project must
+  // not be pointed at it, so `assertUsableRole` reads it.
   get officerRoleId() {
     return config.officer
-  },
-  get officerAlumniRoleId() {
-    return config.alumni
   },
   get roleSyncDryRun() {
     return config.dry
@@ -187,7 +181,6 @@ beforeEach(async () => {
   config.team = TEAM_ROLE
   config.crew = PRINT_CREW
   config.officer = OFFICER_ROLE
-  config.alumni = ALUMNI_ROLE
   config.dry = false
 
   roster.mockReset()
@@ -208,7 +201,6 @@ beforeEach(async () => {
         LEAD_ROLE,
         TEAM_ROLE,
         OFFICER_ROLE,
-        ALUMNI_ROLE,
         PRINT_CREW,
         CREW_ROLE,
         OTHER_CREW,
@@ -799,11 +791,6 @@ describe('assertUsableRole', () => {
     await refuses(OFFICER_ROLE, 'Officers')
   })
 
-  /** Read-only by design: the site never asks anybody to carry it. */
-  it('refuses the officer alumni role', async () => {
-    await refuses(ALUMNI_ROLE, 'Officer Alumni')
-  })
-
   it('allows a role of the project’s own', async () => {
     await expect(assertUsableRole(CREW_ROLE)).resolves.toBeUndefined()
   })
@@ -841,7 +828,6 @@ describe('assertUsableRole', () => {
     config.team = null
     config.crew = null
     config.officer = null
-    config.alumni = null
 
     await expect(assertUsableRole(MEMBER_ROLE)).resolves.toBeUndefined()
   })

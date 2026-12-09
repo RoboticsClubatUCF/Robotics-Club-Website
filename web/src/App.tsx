@@ -72,9 +72,6 @@ const OfficerProjectsPage = lazy(async () => ({
 const OfficerRolesPage = lazy(async () => ({
   default: (await import('./pages/officer/OfficerRolesPage')).OfficerRolesPage,
 }))
-const OfficerArchivePage = lazy(async () => ({
-  default: (await import('./pages/officer/OfficerArchivePage')).OfficerArchivePage,
-}))
 const OfficerSemestersPage = lazy(async () => ({
   default: (await import('./pages/officer/OfficerSemestersPage')).OfficerSemestersPage,
 }))
@@ -193,7 +190,7 @@ function App() {
               <Route path="officer/roles/leads" element={<Navigate to="/dashboard/officer/leads" replace />} />
               <Route path="officer/roles/grant" element={<Navigate to="/dashboard/officer/grant" replace />} />
               <Route path="officer/roles/titles" element={<Navigate to="/dashboard/officer/titles" replace />} />
-              <Route path="officer/officers" element={<OfficerArchivePage />} />
+              <Route path="officer/officers" element={<Navigate to="/officers" replace />} />
               <Route
                 path="officer/semesters"
                 element={<OfficerSemestersPage />}

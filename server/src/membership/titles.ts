@@ -376,45 +376,59 @@ export const TITLE_REFUSALS = {
 
 /**
  * Why a former officer can't carry an office title, or null when the title names only seats
- * they held, in years they held them: "Treasurer, 2022–2023" for somebody whose closed
- * Treasurer term ran through those years. Every seat named needs a term covering one of the
- * years, and every year a term of a seat named. "Officer, 2021" counts any closed term,
- * seated or not. An office word naming no seat ("Chair") stays a sitting officer's.
+ * they held, in years they held them: "Treasurer, 2022–2023" for somebody linked to a
+ * Treasurer entry on the past officers list whose term names those years. Every seat
+ * named needs an entry covering one of the years, and every year an entry of a seat named.
+ * "Officer, 2021" counts any entry. An office word naming no seat ("Chair") stays a sitting
+ * officer's.
+ *
+ * The list is free text, so an entry's position is read with the same parser as the title, and
+ * its years are the span its term names.
  */
 async function pastOfficeProblem(
   userId: string,
   title: string,
   claims: TitleClaims,
+  positions: string[],
 ): Promise<string | null> {
-  const terms = await prisma.officerTerm.findMany({
-    where: { userId, endedAt: { not: null } },
-    select: { position: true, startedAt: true, endedAt: true },
+  const entries = await prisma.pastOfficer.findMany({
+    where: { userId },
+    select: { position: true, term: true },
   })
 
   // Nobody who was never on the board needs to hear about past offices.
-  if (terms.length === 0) return TITLE_REFUSALS.office
+  if (entries.length === 0) return TITLE_REFUSALS.office
   if (claims.unnamedOffice) return TITLE_REFUSALS.pastOffice
 
   const years = yearsIn(title)
   if (years.length === 0) return TITLE_REFUSALS.pastOffice
 
-  const covers = (term: (typeof terms)[number], year: number) =>
-    term.startedAt.getUTCFullYear() <= year &&
-    year <= (term.endedAt ?? term.startedAt).getUTCFullYear()
+  const held = entries.map((entry) => {
+    const span = yearsIn(entry.term)
+    return {
+      seats: claimsOf(entry.position, positions).seats,
+      from: span[0],
+      to: span.at(-1),
+    }
+  })
+
+  const covers = (entry: (typeof held)[number], year: number) =>
+    entry.from !== undefined &&
+    entry.to !== undefined &&
+    entry.from <= year &&
+    year <= entry.to
 
   for (const seat of claims.seats) {
-    const held = terms.some(
-      (term) => term.position === seat && years.some((year) => covers(term, year)),
+    const ok = held.some(
+      (entry) => entry.seats.includes(seat) && years.some((year) => covers(entry, year)),
     )
-    if (!held) return TITLE_REFUSALS.pastOffice
+    if (!ok) return TITLE_REFUSALS.pastOffice
   }
 
   const named = claims.officerWord
-    ? terms
-    : terms.filter(
-        (term) => term.position !== null && claims.seats.includes(term.position),
-      )
-  if (!years.every((year) => named.some((term) => covers(term, year)))) {
+    ? held
+    : held.filter((entry) => entry.seats.some((seat) => claims.seats.includes(seat)))
+  if (!years.every((year) => named.some((entry) => covers(entry, year)))) {
     return TITLE_REFUSALS.pastOffice
   }
 
@@ -427,7 +441,7 @@ export async function hasOfficerStanding(userId: string): Promise<boolean> {
     where: { id: userId },
     select: {
       role: true,
-      officerTerms: { where: { endedAt: null }, select: { id: true }, take: 1 },
+      officerTerms: { select: { id: true }, take: 1 },
     },
   })
 
@@ -457,13 +471,14 @@ export async function clubTitleProblem(
 ): Promise<string | null> {
   if (title === null) return null
 
-  const claims = claimsOf(title, await readSeats())
+  const positions = await readSeats()
+  const claims = claimsOf(title, positions)
   if (claims.obscene) return TITLE_REFUSALS.obscene
   if (!claims.office && !claims.lead) return null
 
   const officer = await hasOfficerStanding(userId)
   if (claims.office && !officer) {
-    const problem = await pastOfficeProblem(userId, title, claims)
+    const problem = await pastOfficeProblem(userId, title, claims, positions)
     if (problem) return problem
   }
   if (!claims.lead || officer) return null

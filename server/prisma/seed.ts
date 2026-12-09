@@ -71,16 +71,8 @@ const members = [
     role: 'MEMBER' as const,
     title: 'Captain, 2023-2024',
     gradYear: 2025,
-    // Both flags, because they're two different facts and this fixture proves the roster
-    // can tell them apart. `officerAlumnus` is what `?status=alumni` filters on — mirrored
-    // off the club's Discord role by a sweep that never runs against a seeded database, so
-    // a seed that left it false would make the chip permanently empty in development.
-    //
-    // `active: false` is the older flag and still means "not around any more". It used to
-    // be the only thing marking an alumnus, which couldn't survive `membershipUpdateFor`
-    // setting it back to true on every payment.
+    // Inactive and an officer alumnus (linked from `pastOfficers` below): two different facts.
     active: false,
-    officerAlumnus: true,
   },
   {
     slug: 'devon-marsh',
@@ -88,11 +80,8 @@ const members = [
     role: 'MEMBER' as const,
     title: 'Treasurer, 2022-2023',
     gradYear: 2024,
-    // The case one boolean could never say: still turning up, still paying, and an officer
-    // alumnus. One of the twenty-seven people carrying the role in the club's real guild is
-    // in exactly this state.
+    // Still paying and an officer alumnus.
     active: true,
-    officerAlumnus: true,
   },
 ]
 
@@ -176,44 +165,28 @@ const officers = [
 ]
 
 /**
- * The officer archive — invented, like the board above, and for the same reason:
- * `/officers` has three states worth seeing and none show up against an empty table.
- *
- * Every name is made up and printed under the club's real office titles, so replace these
- * in Prisma Studio before this goes anywhere public.
- *
- * The three shapes, because the page behaves differently for each:
- *
- *   - `slug` set — the term links a roster entry, so the card borrows that person's
- *     headshot without the photo being entered twice. This is what rolling the board over
- *     at the end of a year looks like.
- *   - `slug` null — somebody who was president in 2019 and has no account and never will.
- *     Most of a real archive is this, which is why the name lives on the term.
- *   - two rows for one seat in one year — a resignation mid-term. There's no unique
- *     constraint stopping it, on purpose.
- *
- * Dates rather than academic years, because a term is a span and the board follows Discord
- * live: `startedAt`/`endedAt` are what the sync writes, and a hand-entered historical row
- * has to be the same shape or the archive is reading two things.
+ * The past officers list, in the order `/officers` shows each term. `slug` links a roster
+ * entry, which lends the card its photo and files the person under ALUMNI on `/members`.
+ * Two presidents in 2022–2023 is a resignation mid-year; the advisor's term spans three.
  */
-const officerHistory = [
-  { position: 'PRESIDENT' as const, startedAt: '2024-08-01', endedAt: '2025-05-31', fullName: 'Priya Raman', slug: 'priya-raman' },
-  { position: 'VICE_PRESIDENT' as const, startedAt: '2024-08-01', endedAt: '2025-05-31', fullName: 'Marcus Whitfield', slug: null },
-  { position: 'TREASURER' as const, startedAt: '2024-08-01', endedAt: '2025-05-31', fullName: 'Elena Vasquez', slug: null },
-  { position: 'SECRETARY' as const, startedAt: '2024-08-01', endedAt: '2025-05-31', fullName: 'Tomas Lindqvist', slug: null },
-  { position: 'LAB_MANAGER' as const, startedAt: '2024-08-01', endedAt: '2025-05-31', fullName: 'Aisha Bello', slug: null },
-  { position: 'PRESIDENT' as const, startedAt: '2023-08-01', endedAt: '2024-05-31', fullName: 'Grace Okonkwo', slug: null },
-  { position: 'VICE_PRESIDENT' as const, startedAt: '2023-08-01', endedAt: '2024-05-31', fullName: 'Daniel Cho', slug: null },
-  { position: 'TREASURER' as const, startedAt: '2023-08-01', endedAt: '2024-05-31', fullName: 'Sofia Marchetti', slug: null },
-  { position: 'MARKETING' as const, startedAt: '2023-08-01', endedAt: '2024-05-31', fullName: 'Isabel Duarte', slug: null },
-  { position: 'OUTREACH' as const, startedAt: '2023-08-01', endedAt: '2024-05-31', fullName: 'Kwame Asante', slug: null },
-  // Both halves of one year. Resigned in December; the vice president finished it.
-  { position: 'PRESIDENT' as const, startedAt: '2022-08-01', endedAt: '2023-05-31', fullName: 'Ryan Delacroix', slug: null },
-  { position: 'PRESIDENT' as const, startedAt: '2022-08-01', endedAt: '2023-05-31', fullName: 'Mei-Lin Zhao', slug: null },
-  { position: 'SECRETARY' as const, startedAt: '2022-08-01', endedAt: '2023-05-31', fullName: 'Jonah Feldman', slug: null },
-  { position: 'LAB_MANAGER' as const, startedAt: '2022-08-01', endedAt: '2023-05-31', fullName: 'Carmen Ruiz', slug: null },
-  // A span rather than a year: the advisor held the seat across all three.
-  { position: 'FACULTY_ADVISOR' as const, startedAt: '2022-08-01', endedAt: '2025-05-31', fullName: 'Dr. Harold Kimura', slug: null },
+const pastOfficers = [
+  { term: '2024–2025', position: 'President', fullName: 'Priya Raman', slug: 'priya-raman' },
+  { term: '2024–2025', position: 'Vice President', fullName: 'Marcus Whitfield', slug: null },
+  { term: '2024–2025', position: 'Treasurer', fullName: 'Elena Vasquez', slug: null },
+  { term: '2024–2025', position: 'Secretary', fullName: 'Tomas Lindqvist', slug: null },
+  { term: '2024–2025', position: 'Lab Manager', fullName: 'Aisha Bello', slug: null },
+  { term: '2023–2024', position: 'President', fullName: 'Grace Okonkwo', slug: null },
+  { term: '2023–2024', position: 'Vice President', fullName: 'Daniel Cho', slug: null },
+  { term: '2023–2024', position: 'Treasurer', fullName: 'Sofia Marchetti', slug: null },
+  { term: '2023–2024', position: 'Marketing', fullName: 'Isabel Duarte', slug: null },
+  { term: '2023–2024', position: 'Outreach', fullName: 'Kwame Asante', slug: null },
+  { term: '2023–2024', position: 'Captain', fullName: 'Rae Lindqvist', slug: 'rae-lindqvist' },
+  { term: '2022–2025', position: 'Faculty Advisor', fullName: 'Dr. Harold Kimura', slug: null },
+  { term: '2022–2023', position: 'President', fullName: 'Ryan Delacroix', slug: null },
+  { term: '2022–2023', position: 'President', fullName: 'Mei-Lin Zhao', slug: null },
+  { term: '2022–2023', position: 'Treasurer', fullName: 'Devon Marsh', slug: 'devon-marsh' },
+  { term: '2022–2023', position: 'Secretary', fullName: 'Jonah Feldman', slug: null },
+  { term: '2022–2023', position: 'Lab Manager', fullName: 'Carmen Ruiz', slug: null },
 ]
 
 /**
@@ -822,40 +795,30 @@ async function main() {
     await changeBoard({
       snapshot,
       moves: [{ userId: seeded.id, to: position }],
-      leaveReason: 'Development seed',
     })
   }
 
-  // `officer_terms` has no unique key to upsert against — two people can hold one seat in
-  // one year and the schema allows it — so this is find-then-create. Matching on the four
-  // columns that are the term keeps re-running from stacking up a second archive, and leaves
-  // anything an officer has typed in Studio alone: a row edited there no longer matches.
-  for (const { slug, ...term } of officerHistory) {
-    const existing = await prisma.officerTerm.findFirst({
-      where: {
-        position: term.position,
-        startedAt: new Date(term.startedAt),
-        fullName: term.fullName,
-      },
+  // No unique key to upsert against, since one seat can have two people in a term, so this
+  // is find-then-create on term, position and name. A row edited by hand no longer matches and
+  // is left alone.
+  const orderIn = new Map<string, number>()
+  for (const { slug, ...entry } of pastOfficers) {
+    const sortOrder = orderIn.get(entry.term) ?? 0
+    orderIn.set(entry.term, sortOrder + 1)
+
+    const existing = await prisma.pastOfficer.findFirst({
+      where: entry,
       select: { id: true },
     })
-
     if (existing) continue
 
-    // Looked up rather than `connect`ed, which throws when the roster entry is gone. The link
-    // is a convenience — it lends the card a headshot — and a seed that dies because somebody
-    // deleted a placeholder from Studio is worse than one that records the term without it.
+    // Looked up rather than `connect`ed, which throws when the roster entry is gone.
     const holder = slug
       ? await prisma.user.findUnique({ where: { slug }, select: { id: true } })
       : null
 
-    await prisma.officerTerm.create({
-      data: {
-        ...term,
-        startedAt: new Date(term.startedAt),
-        endedAt: new Date(term.endedAt),
-        userId: holder?.id ?? null,
-      },
+    await prisma.pastOfficer.create({
+      data: { ...entry, sortOrder, userId: holder?.id ?? null },
     })
   }
 
@@ -995,8 +958,8 @@ async function main() {
     users: await prisma.user.count(),
     // Everyone with a slug — the subset the public roster shows.
     roster: await prisma.user.count({ where: { slug: { not: null } } }),
-    officers: await prisma.officerTerm.count({ where: { endedAt: null } }),
-    officerTerms: await prisma.officerTerm.count({ where: { endedAt: { not: null } } }),
+    officers: await prisma.officerTerm.count(),
+    pastOfficers: await prisma.pastOfficer.count(),
     projects: await prisma.project.count(),
     events: await prisma.event.count(),
     teams: await prisma.team.count(),

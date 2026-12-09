@@ -107,24 +107,7 @@ const envSchema = z.object({
     .optional(),
 
   /**
-   * Who used to run the club — the club's Officer Alumni role.
-   *
-   * Same direction as the officer role above: Discord is the record and the site
-   * follows it into `User.officerAlumnus`, which is what the roster's ALUMNI chip
-   * selects on. The club has been marking alumni in Discord for years.
-   *
-   * It must never be added to the three below. Those are roles the site writes, and
-   * this one sits below the bot in the hierarchy — so a copy of this id in their
-   * company would make `discordRoles.ts` an owner of it, and the first sweep would
-   * strip twenty-seven people's alumni role. Every role has exactly one owner.
-   */
-  DISCORD_OFFICER_ALUMNI_ROLE_ID: z
-    .string()
-    .regex(/^\d{17,20}$/, 'must be a Discord snowflake (17-20 digits)')
-    .optional(),
-
-  /**
-   * The three roles that follow the site — the opposite direction from the two
+   * The three roles that follow the site — the opposite direction from the one
    * above, and the distinction is the whole design.
    *
    * Discord appoints the board and the site reads it. The site decides these three
@@ -429,7 +412,6 @@ const envSchema = z.object({
     (parsed) =>
       ![
         parsed.DISCORD_OFFICER_ROLE_ID,
-        parsed.DISCORD_OFFICER_ALUMNI_ROLE_ID,
         parsed.DISCORD_MEMBER_ROLE_ID,
         parsed.DISCORD_PROJECT_LEAD_ROLE_ID,
         parsed.DISCORD_TEAM_LEAD_ROLE_ID,

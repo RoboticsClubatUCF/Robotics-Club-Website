@@ -41,7 +41,6 @@ export function OfficerCard({
   seat,
   name,
   note,
-  note2,
   photoUrl,
   profileUrl = null,
   loading = false,
@@ -63,14 +62,6 @@ export function OfficerCard({
    * given one — which is the common case, so it defaults.
    */
   profileUrl?: string | null
-  /**
-   * A third line under the name, for the archive's served range.
-   *
-   * The board deliberately prints nothing here — a field set on some cards and not others turns
-   * eight of them into a table of exceptions — and that argument doesn't apply to the archive,
-   * where every card has a range and the uniformity is the point.
-   */
-  note2?: string
   /** Draws a pulse in place of both the photo and the name. */
   loading?: boolean
 }) {
@@ -127,17 +118,11 @@ export function OfficerCard({
             aria-hidden
           />
         ) : name ? (
-          <div className="mt-1.5 text-base leading-tight font-semibold tracking-[-0.01em]">
+          <div className="mt-1.5 text-base leading-tight font-semibold tracking-[-0.01em] wrap-anywhere">
             {name}
           </div>
         ) : (
           <div className="text-faint mt-1.5 text-[13px]">{note}</div>
-        )}
-
-        {!loading && note2 && (
-          <div className="text-faint mt-1 font-mono text-[10px] font-medium tracking-[0.12em]">
-            {note2}
-          </div>
         )}
       </figcaption>
     </figure>

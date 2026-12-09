@@ -497,7 +497,7 @@ describe('officer status', () => {
     expect(await roleOf(SITTING_EMAIL)).toBe('OFFICER')
     expect(
       await prisma.officerTerm.count({
-        where: { user: { email: SITTING_EMAIL }, endedAt: null },
+        where: { user: { email: SITTING_EMAIL } },
       }),
     ).toBe(1)
   })

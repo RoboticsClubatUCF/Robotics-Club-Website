@@ -400,9 +400,9 @@ describe('deleting the account', () => {
     expect(screen.getByText(/dues history/i)).toBeInTheDocument()
     expect(screen.getByText(/3D print request/i)).toBeInTheDocument()
     expect(screen.getByText(/equipment you have borrowed/i)).toBeInTheDocument()
-    // And what survives it, because a term on the board is the club's record
-    // rather than the member's.
-    expect(screen.getByText(/stay in the club/i)).toBeInTheDocument()
+    // And what survives it, because the past officers list is the club's
+    // record rather than the member's.
+    expect(screen.getByText(/stays on the past officers page/i)).toBeInTheDocument()
   })
 
   it('asks again, and wants the password, before it sends anything', async () => {

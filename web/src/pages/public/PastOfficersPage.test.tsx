@@ -2,434 +2,409 @@ import {
   fireEvent,
   render as renderBare,
   screen,
+  waitFor,
   within,
 } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PastOfficersPage } from './PastOfficersPage'
-import type { ApiOfficerTerm, OfficerPosition } from '../../lib/api/api'
+import { SessionProvider } from '../../lib/auth/auth'
+import type { ApiPastOfficer, ApiPastOfficerRow } from '../../lib/api/api'
 import {
-  stubFetch,
+  bodyOf,
   stubFetchNetworkError,
   stubFetchPending,
   urlOf,
 } from '../../test/stubFetch'
 
-/** The page links back to the front page's board with a plain `<a>`, but the
-    layout around it is a router's, and so is anything this grows. */
-const render = (ui: ReactNode) => renderBare(<MemoryRouter>{ui}</MemoryRouter>)
-
-/** Written in academic years because that is how a board is talked about; the
-    dates are the storage, August to May. */
-const term = (
-  position: OfficerPosition | null,
-  startYear: number,
-  endYear: number,
+const person = (
+  term: string,
+  position: string,
   fullName: string,
   photoUrl: string | null = null,
-): ApiOfficerTerm => ({
-  id: `${position ?? 'NONE'}-${String(startYear)}-${fullName}`,
+): ApiPastOfficer => ({
+  id: `${term}-${fullName}`,
+  term,
   position,
-  startedAt: `${String(startYear)}-08-01T00:00:00.000Z`,
-  endedAt:
-    endYear > startYear
-      ? `${String(endYear)}-05-31T00:00:00.000Z`
-      : `${String(startYear)}-12-31T00:00:00.000Z`,
   fullName,
   photoUrl,
   profileUrl: null,
 })
 
-/** As the route sends it: newest start first, board order inside. */
-const archive: ApiOfficerTerm[] = [
-  term('PRESIDENT', 2024, 2025, 'Priya Raman'),
-  term('TREASURER', 2024, 2025, 'Elena Vasquez'),
-  term('PRESIDENT', 2023, 2024, 'Grace Okonkwo'),
-  term('PRESIDENT', 2022, 2023, 'Ryan Delacroix'),
-  term('PRESIDENT', 2022, 2023, 'Mei-Lin Zhao'),
+/** As the route sends it: newest term first, officers' order inside. */
+const list: ApiPastOfficer[] = [
+  person('2024–2025', 'President', 'Priya Raman'),
+  person('2024–2025', 'Treasurer', 'Elena Vasquez'),
+  person('2023–2024', 'President', 'Grace Okonkwo'),
+  person('2022–2023', 'President', 'Ryan Delacroix'),
+  person('2022–2023', 'Captain', 'Mei-Lin Zhao'),
 ]
 
-/**
- * The archive as the route answers it: a *window* plus how much is outside it.
- * `older` defaults to none, so a case that does not care about the window
- * behaves as though the whole archive arrived.
- */
-/**
- * The seats a window used, in board order — the route works this out from the
- * rows it is returning, because it can see how `OfficerPosition` is declared
- * and the browser cannot. The page keeps no list of the seats at all now, so
- * this fixture is standing in for the database.
- */
-const SEATS = [
-  'PRESIDENT',
-  'VICE_PRESIDENT',
-  'TREASURER',
-  'SECRETARY',
-  'MARKETING',
-  'OUTREACH',
-  'LAB_MANAGER',
-  'FACULTY_ADVISOR',
-] as const
+const asRow = (row: ApiPastOfficer): ApiPastOfficerRow => ({
+  id: row.id,
+  term: row.term,
+  position: row.position,
+  fullName: row.fullName,
+  photoUrl: row.photoUrl,
+  user: null,
+})
 
-const seatsAmong = (terms: ApiOfficerTerm[]) => {
-  const held = new Set(terms.map((term) => term.position))
-  return SEATS.filter((seat) => held.has(seat))
+const officer = {
+  id: 'u1',
+  fullName: 'Rowan Test',
+  email: 'rowan@ucf.edu',
+  slug: null,
+  role: 'OFFICER',
+  discordUsername: null,
 }
 
-const stub = (terms: ApiOfficerTerm[] = archive, older = 0) =>
-  vi.stubGlobal(
-    'fetch',
-    stubFetch({ '/officers/past': { terms, older, seats: seatsAmong(terms) } }),
-  )
-
-/** Two answers keyed on `all=1`: the default window, then everything. The page
-    fetches the second only when asked. */
-const stubWindow = (windowed: ApiOfficerTerm[], everything: ApiOfficerTerm[]) =>
-  vi.stubGlobal(
-    'fetch',
-    vi.fn((input: string | URL | Request) =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify(
-            urlOf(input).includes('all=1')
-              ? { terms: everything, older: 0, seats: seatsAmong(everything) }
-              : {
-                  terms: windowed,
-                  older: everything.length - windowed.length,
-                  seats: seatsAmong(windowed),
-                },
-          ),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        ),
-      ),
-    ),
-  )
-
-const search = () => screen.getByRole('searchbox')
-const chip = (label: string | RegExp) => screen.getByRole('button', { name: label })
+type Answer = (url: string, init?: RequestInit) => unknown
 
 /**
- * The captions under one year's heading, in order.
- *
- * Scoped to the heading's own block, so this asserts on one year rather than the page. The caption
- * rather than the whole card, because an empty frame draws `[ PHOTO ]` and that isn't what these
- * tests are about.
+ * One fetch for the page, the session and the editing routes. `edit` answers every call to
+ * `/officer/past-officers`, so a case can check what was sent and send back a new list.
  */
-const cardsUnder = (year: string) =>
-  within(screen.getByRole('heading', { name: year }).parentElement!)
+function render({
+  rows = list,
+  older = 0,
+  everything = rows,
+  user = null as unknown,
+  edit,
+}: {
+  rows?: ApiPastOfficer[]
+  older?: number
+  everything?: ApiPastOfficer[]
+  user?: unknown
+  edit?: Answer
+} = {}) {
+  const fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+    const url = urlOf(input)
+    const body = url.includes('/auth/me')
+      ? { user }
+      : url.includes('/officer/past-officers')
+        ? (edit?.(url, init) ?? { officers: everything.map(asRow), seats: ['President'] })
+        : url.includes('all=1')
+          ? { officers: everything, older: 0 }
+          : { officers: rows, older }
+    return Promise.resolve(
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+  })
+  vi.stubGlobal('fetch', fetch)
+
+  renderBare(<PastOfficersPage />, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <MemoryRouter>
+        <SessionProvider>{children}</SessionProvider>
+      </MemoryRouter>
+    ),
+  })
+  return fetch
+}
+
+/** The captions in one term's block: the nearest ancestor of its heading holding a list. */
+const captionsUnder = (term: string) => {
+  let block = screen.getByRole('heading', { name: term }).parentElement!
+  while (!block.querySelector('ul')) block = block.parentElement!
+  return within(block)
     .getAllByRole('listitem')
-    // The seat and the name, which is what these assertions are about. The
-    // third caption line is the served range and has a case of its own.
-    .map((card) => {
-      const lines = [...card.querySelector('figcaption')!.children]
-      return lines
-        .slice(0, 2)
-        .map((line) => line.textContent)
-        .join('')
-    })
+    .map((card) => card.querySelector('figcaption')!.textContent)
+}
 
 afterEach(() => {
   vi.unstubAllGlobals()
 })
 
 describe('PastOfficersPage', () => {
-  it('groups the archive under the year each term was served', async () => {
-    stub()
-    render(<PastOfficersPage />)
+  it('groups people under their term, in the order the server sent', async () => {
+    render()
     await screen.findByText('Priya Raman')
 
-    // Newest first, and the server's order is kept rather than re-sorted.
     expect(
       screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent),
     ).toEqual(['2024–2025', '2023–2024', '2022–2023'])
-
-    expect(cardsUnder('2024–2025')).toEqual([
-      'PresidentPriya Raman',
-      'TreasurerElena Vasquez',
-    ])
-  })
-
-  /**
-   * The archive draws the landing board's card, so the caption is the seat and
-   * the name and nothing else — no year, no seat number, nothing that would
-   * make a past officer read as a different kind of thing from a sitting one.
-   */
-  it('captions a card with the seat and the name, the way the board does', async () => {
-    stub([term('LAB_MANAGER', 2024, 2025, 'Aisha Bello')])
-    render(<PastOfficersPage />)
-    await screen.findByText('Aisha Bello')
-
-    const caption = screen.getByText('Lab Manager').closest('figcaption')!
-
-    expect(caption.textContent).toContain('Lab Manager')
-    expect(caption.textContent).toContain('Aisha Bello')
-    // The served range, and nothing beyond those three lines.
-    expect(caption.textContent).toMatch(/2024/)
-    expect(caption.textContent).not.toMatch(/Treasurer/)
-  })
-
-  it('frames a headshot when there is one and holds the space when there is not', async () => {
-    stub([
-      term('PRESIDENT', 2024, 2025, 'Priya Raman', 'https://example.com/priya.jpg'),
-      term('TREASURER', 2024, 2025, 'Elena Vasquez'),
-    ])
-    const { container } = render(<PastOfficersPage />)
-    await screen.findByText('Priya Raman')
-
-    const headshot = container.querySelector('img')
-    expect(headshot).toHaveAttribute('src', 'https://example.com/priya.jpg')
-    // Decorative — the name is printed right below it.
-    expect(headshot).toHaveAttribute('alt', '')
-    expect(screen.getAllByText('[ PHOTO ]')).toHaveLength(1)
-    expect(container.querySelectorAll('.aspect-square')).toHaveLength(2)
-  })
-
-  /**
-   * The dates are the record now — the sync stamps them when a Discord role is
-   * gained and lost — so a card says the span somebody served rather than only
-   * the year it is filed under.
-   */
-  it('prints the span each officer served, under their name', async () => {
-    stub([term('PRESIDENT', 2024, 2025, 'Priya Raman')])
-    render(<PastOfficersPage />)
-    await screen.findByText('Priya Raman')
-
-    const caption = screen.getByText('Priya Raman').closest('figcaption')!
-
-    expect(caption.textContent).toMatch(/2024/)
-    expect(caption.textContent).toMatch(/2025/)
-  })
-
-  /**
-   * Discord decides *that* somebody is an officer; the roles desk decides which
-   * chair. Somebody who served without ever being given a named seat is a real
-   * row, and a card with a blank gold line would read as a rendering bug.
-   */
-  it('calls a seatless term an officer rather than drawing a blank', async () => {
-    stub([term(null, 2024, 2025, 'Unseated Officer')])
-    render(<PastOfficersPage />)
-    await screen.findByText('Unseated Officer')
-
-    expect(screen.getByText('Officer')).toBeInTheDocument()
-  })
-
-  it('searches by name, in any word order', async () => {
-    stub()
-    render(<PastOfficersPage />)
-    await screen.findByText('Priya Raman')
-
-    fireEvent.change(search(), { target: { value: 'raman priya' } })
-
-    expect(screen.getByText('Priya Raman')).toBeInTheDocument()
-    expect(screen.queryByText('Grace Okonkwo')).not.toBeInTheDocument()
-    // The year it was served comes with it; the years with no match are gone.
-    expect(
-      screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent),
-    ).toEqual(['2024–2025'])
-  })
-
-  it('filters to one seat across every year', async () => {
-    stub()
-    render(<PastOfficersPage />)
-    await screen.findByText('Priya Raman')
-
-    fireEvent.click(chip('TREASURER'))
-
-    expect(screen.getByText('Elena Vasquez')).toBeInTheDocument()
-    expect(screen.queryByText('Priya Raman')).not.toBeInTheDocument()
-    expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(1)
-  })
-
-  it('filters to one year across every seat', async () => {
-    stub()
-    render(<PastOfficersPage />)
-    await screen.findByText('Priya Raman')
-
-    fireEvent.click(chip('2023–2024'))
-
-    expect(screen.getByText('Grace Okonkwo')).toBeInTheDocument()
-    expect(screen.queryByText('Elena Vasquez')).not.toBeInTheDocument()
-  })
-
-  /**
-   * The three controls narrow the same list rather than replacing each other's
-   * answer — this is the combination that would silently pass if any one of
-   * them were applied last and won outright.
-   */
-  it('applies the search and both filters together', async () => {
-    stub()
-    render(<PastOfficersPage />)
-    await screen.findByText('Priya Raman')
-
-    fireEvent.click(chip('PRESIDENT'))
-    fireEvent.click(chip('2022–2023'))
-    fireEvent.change(search(), { target: { value: 'mei' } })
-
-    expect(screen.getByText('Mei-Lin Zhao')).toBeInTheDocument()
-    expect(screen.queryByText('Ryan Delacroix')).not.toBeInTheDocument()
-    expect(screen.queryByText('Priya Raman')).not.toBeInTheDocument()
-  })
-
-  /**
-   * Two presidents in one year is a resignation mid-term, which the database
-   * allows on purpose. Both belong under the one heading — a page that showed
-   * only one of them would be quietly rewriting the club's history.
-   */
-  it('shows both holders when a seat changed hands mid-year', async () => {
-    stub()
-    render(<PastOfficersPage />)
-    await screen.findByText('Priya Raman')
-
-    expect(cardsUnder('2022–2023')).toEqual([
+    expect(captionsUnder('2022–2023')).toEqual([
       'PresidentRyan Delacroix',
-      'PresidentMei-Lin Zhao',
+      'CaptainMei-Lin Zhao',
     ])
   })
 
-  it('offers only the years the archive actually holds', async () => {
-    stub()
-    render(<PastOfficersPage />)
+  it('draws a headshot where there is one and holds the space where there is not', async () => {
+    render({
+      rows: [
+        person('2024–2025', 'President', 'Priya Raman', 'https://example.com/priya.jpg'),
+        person('2024–2025', 'Treasurer', 'Elena Vasquez'),
+      ],
+    })
     await screen.findByText('Priya Raman')
 
-    expect(chip('2024–2025')).toBeInTheDocument()
-    // Nothing was served in 2021, so there is no chip that can only ever show
-    // an empty page.
-    expect(screen.queryByRole('button', { name: '2021–2022' })).not.toBeInTheDocument()
+    expect(document.querySelector('img')).toHaveAttribute(
+      'src',
+      'https://example.com/priya.jpg',
+    )
+    expect(screen.getAllByText('[ PHOTO ]')).toHaveLength(1)
   })
 
-  /** The seat row follows the same rule as the year row, and for the same
-      reason: the eight seats are a list in the frontend, but which of them this
-      page offers comes from the rows it was sent. */
-  it('offers only the seats the archive actually holds', async () => {
-    stub([term('TREASURER', 2024, 2025, 'Elena Vasquez')])
-    render(<PastOfficersPage />)
-    await screen.findByText('Elena Vasquez')
-
-    expect(chip('TREASURER')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'PRESIDENT' })).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'FACULTY ADVISOR' }),
-    ).not.toBeInTheDocument()
-  })
-
-  it('says so when nothing matches, and how to get back', async () => {
-    stub()
-    render(<PastOfficersPage />)
+  it('searches names and filters by position and term together', async () => {
+    render()
     await screen.findByText('Priya Raman')
 
-    fireEvent.change(search(), { target: { value: 'nobody' } })
+    fireEvent.click(screen.getByRole('button', { name: 'CAPTAIN' }))
+    expect(screen.getByText('Mei-Lin Zhao')).toBeInTheDocument()
+    expect(screen.queryByText('Priya Raman')).not.toBeInTheDocument()
 
-    expect(screen.getByText(/nothing in the archive matches/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'CAPTAIN' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'ALL' })[0]!)
+    fireEvent.click(screen.getByRole('button', { name: '2023–2024' }))
+    expect(screen.getByText('Grace Okonkwo')).toBeInTheDocument()
+    expect(screen.queryByText('Priya Raman')).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nobody' } })
     expect(screen.getByText('NO MATCHES')).toBeInTheDocument()
-    // The controls stay put — a dead end with no way out of it is the failure.
-    expect(chip('ALL SEATS')).toBeInTheDocument()
-    expect(search()).toBeInTheDocument()
   })
 
-  it('says the archive is empty rather than showing controls for nothing', async () => {
-    stub([])
-    render(<PastOfficersPage />)
+  it('offers the earlier terms when the window left some out', async () => {
+    const fetch = render({ rows: list.slice(0, 3), older: 2, everything: list })
+    await screen.findByText('Priya Raman')
+    expect(screen.queryByText('Mei-Lin Zhao')).not.toBeInTheDocument()
 
-    expect(await screen.findByText(/no past officers have been recorded/i)).toBeInTheDocument()
-    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'SHOW EVERY YEAR' }))
+
+    expect(await screen.findByText('Mei-Lin Zhao')).toBeInTheDocument()
+    expect(fetch.mock.calls.some(([input]) => urlOf(input).includes('all=1'))).toBe(true)
   })
 
-  it('reports a failure without blanking the page', async () => {
+  it('says so when the list is empty', async () => {
+    render({ rows: [] })
+    expect(
+      await screen.findByText(/No past officers have been recorded/),
+    ).toBeInTheDocument()
+  })
+
+  it('says so when the list could not load', async () => {
     vi.stubGlobal('fetch', stubFetchNetworkError())
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-
-    render(<PastOfficersPage />)
-
-    expect(await screen.findByText(/couldn’t load the officer archive/i)).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Past Officers' })).toBeInTheDocument()
-    consoleError.mockRestore()
+    renderBare(
+      <MemoryRouter>
+        <SessionProvider>
+          <PastOfficersPage />
+        </SessionProvider>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/Couldn.t load past officers/)).toBeInTheDocument()
   })
 
-  it('holds the shape of the page while loading, and offers no controls yet', () => {
+  it('holds the space while loading', () => {
     vi.stubGlobal('fetch', stubFetchPending())
-
-    const { container } = render(<PastOfficersPage />)
-
-    expect(container.querySelectorAll('.animate-pulse').length).toBeGreaterThan(0)
-    // A search box that cannot search anything yet is worse than one a moment
-    // late, and "no matches" before the response has landed would be a lie.
-    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
-    expect(screen.queryByText('NO MATCHES')).not.toBeInTheDocument()
+    renderBare(
+      <MemoryRouter>
+        <SessionProvider>
+          <PastOfficersPage />
+        </SessionProvider>
+      </MemoryRouter>,
+    )
+    expect(document.querySelectorAll('.animate-pulse').length).toBeGreaterThan(0)
   })
 
-  /**
-   * The window.
-   *
-   * The page opens on the two most recent years the archive holds, because a
-   * fifty-year club is a few hundred cards and every one asks for a headshot.
-   * The rest has to stay reachable or the archive is a claim it does not keep.
-   */
-  describe('the two-year window', () => {
-    const recent = [
-      term('PRESIDENT', 2024, 2025, 'Priya Raman'),
-      term('PRESIDENT', 2023, 2024, 'Grace Okonkwo'),
-    ]
-    const everything = [...recent, term('PRESIDENT', 2019, 2020, 'Ancient President')]
+  it('offers editing to officers only', async () => {
+    render({ user: { ...officer, role: 'MEMBER' } })
+    await screen.findByText('Priya Raman')
+    expect(screen.queryByRole('button', { name: 'EDIT LIST' })).not.toBeInTheDocument()
+  })
 
-    it('says how much is outside the window', async () => {
-      stubWindow(recent, everything)
-      render(<PastOfficersPage />)
-      await screen.findByText('Priya Raman')
+  describe('while an officer edits', () => {
+    const startEditing = async (edit?: Answer) => {
+      const fetch = render({ user: officer, edit })
+      fireEvent.click(await screen.findByRole('button', { name: 'EDIT LIST' }))
+      await screen.findByRole('button', { name: 'Edit Priya Raman' })
+      return fetch
+    }
 
-      expect(screen.getByText(/1 earlier term is on record/i)).toBeInTheDocument()
-    })
+    it('adds somebody and draws the list the server answers with', async () => {
+      const added = [...list, person('2021–2022', 'President', 'Nia Brooks')]
+      const fetch = await startEditing((_url, init) =>
+        init?.method === 'POST' ? { officers: added.map(asRow), seats: [] } : undefined,
+      )
 
-    it('does not ask for the earlier years until told to', async () => {
-      stubWindow(recent, everything)
-      render(<PastOfficersPage />)
-      await screen.findByText('Priya Raman')
+      fireEvent.click(screen.getByRole('button', { name: 'ADD A PAST OFFICER' }))
+      const form = screen.getByRole('form', { name: 'Add a past officer' })
+      fireEvent.change(within(form).getByLabelText('TERM'), {
+        target: { value: '2021–2022' },
+      })
+      fireEvent.change(within(form).getByLabelText('POSITION'), {
+        target: { value: 'President' },
+      })
+      fireEvent.change(within(form).getByLabelText('NAME'), {
+        target: { value: 'Nia Brooks' },
+      })
+      fireEvent.click(within(form).getByRole('button', { name: 'ADD' }))
 
-      expect(screen.queryByText('Ancient President')).not.toBeInTheDocument()
+      expect(await screen.findByText('Nia Brooks')).toBeInTheDocument()
+      const post = fetch.mock.calls.find(([, init]) => init?.method === 'POST')
+      expect(bodyOf(post?.[1])).toEqual({
+        term: '2021–2022',
+        position: 'President',
+        fullName: 'Nia Brooks',
+        userId: null,
+      })
+      // Reopened on the saved row, so a photo can go on.
+      expect(screen.getByRole('form', { name: 'Edit Nia Brooks' })).toBeInTheDocument()
       expect(
-        (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.some(([input]) =>
-          urlOf(input as string).includes('all=1'),
+        screen.getByRole('button', { name: 'Upload the photo of Nia Brooks' }),
+      ).toBeInTheDocument()
+      expect(screen.getByRole('status')).toHaveTextContent('Added Nia Brooks.')
+      expect(
+        screen.queryByRole('button', { name: 'ADD A PAST OFFICER' }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('moves somebody, and cannot move the first one up', async () => {
+      const fetch = await startEditing((_url, init) =>
+        init?.method === 'POST' ? { officers: list.map(asRow), seats: [] } : undefined,
+      )
+
+      expect(screen.getByRole('button', { name: 'Move Priya Raman up' })).toBeDisabled()
+      fireEvent.click(screen.getByRole('button', { name: 'Move Priya Raman down' }))
+
+      await waitFor(() => {
+        const call = fetch.mock.calls.find(([input]) => urlOf(input).endsWith('/move'))
+        expect(bodyOf(call?.[1])).toEqual({ direction: 'down' })
+      })
+      // Focus stays on the arrow pressed, and the new place is read out.
+      await waitFor(() => {
+        expect(document.activeElement).toBe(
+          screen.getByRole('button', { name: 'Move Priya Raman down' }),
+        )
+      })
+      expect(screen.getByRole('status')).toHaveTextContent('Priya Raman is now 1 of 2.')
+    })
+
+    it('shows a failed move under its own term', async () => {
+      await startEditing()
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() =>
+          Promise.resolve(
+            new Response(JSON.stringify({ error: 'No such past officer' }), {
+              status: 404,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          ),
         ),
-      ).toBe(false)
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: 'Move Ryan Delacroix down' }))
+
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent('No such past officer')
+      let block = screen.getByRole('heading', { name: '2022–2023' }).parentElement!
+      while (!block.querySelector('ul')) block = block.parentElement!
+      expect(block).toContainElement(alert)
     })
 
-    it('fetches the rest when asked, and stops offering', async () => {
-      stubWindow(recent, everything)
-      render(<PastOfficersPage />)
-      await screen.findByText('Priya Raman')
+    it('can only reorder the whole list, not a filtered one', async () => {
+      await startEditing()
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'ryan' } })
 
-      fireEvent.click(screen.getByRole('button', { name: /show every year/i }))
-
-      expect(await screen.findByText('Ancient President')).toBeInTheDocument()
-      // Nothing left outside the window, so nothing left to offer.
-      expect(screen.queryByRole('button', { name: /show every year/i })).not.toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'Move Ryan Delacroix down' }),
+      ).toBeDisabled()
+      expect(
+        screen.getByText('Clear the search and filters to reorder.'),
+      ).toBeInTheDocument()
     })
 
-    /** The seats and years those older terms used arrive with them. */
-    it('widens the chips along with the cards', async () => {
-      stubWindow(recent, [
-        ...recent,
-        term('LAB_MANAGER', 2019, 2020, 'Ancient Lab Manager'),
-      ])
-      render(<PastOfficersPage />)
-      await screen.findByText('Priya Raman')
+    it('closes a form on Escape and puts focus back on its EDIT', async () => {
+      await startEditing()
 
-      expect(screen.queryByRole('button', { name: 'LAB MANAGER' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Grace Okonkwo' }))
+      const form = screen.getByRole('form', { name: 'Edit Grace Okonkwo' })
+      expect(document.activeElement).toBe(within(form).getByLabelText('TERM'))
 
-      fireEvent.click(screen.getByRole('button', { name: /show every year/i }))
-      await screen.findByText('Ancient Lab Manager')
+      fireEvent.keyDown(within(form).getByLabelText('NAME'), { key: 'Escape' })
 
-      expect(chip('LAB MANAGER')).toBeInTheDocument()
-      expect(chip('2019–2020')).toBeInTheDocument()
+      expect(screen.queryByRole('form')).not.toBeInTheDocument()
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Edit Grace Okonkwo' }),
+      )
     })
 
-    /** Nothing to offer when the whole archive already arrived. */
-    it('offers nothing when there is nothing older', async () => {
-      stub()
-      render(<PastOfficersPage />)
-      await screen.findByText('Priya Raman')
+    it('renames a term, keeping its chip pressed and focus on its RENAME', async () => {
+      const renamed = list.map((row) =>
+        row.term === '2023–2024' ? { ...row, term: 'Fall 2023' } : row,
+      )
+      const fetch = await startEditing((_url, init) =>
+        init?.method === 'PATCH'
+          ? { officers: renamed.map(asRow), seats: [] }
+          : undefined,
+      )
 
-      expect(screen.queryByRole('button', { name: /show every year/i })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: '2023–2024' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Rename 2023–2024' }))
+      fireEvent.change(screen.getByLabelText('Rename 2023–2024'), {
+        target: { value: 'Fall 2023' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'SAVE' }))
+
+      await waitFor(() => {
+        const call = fetch.mock.calls.find(([input]) => urlOf(input).endsWith('/terms'))
+        expect(bodyOf(call?.[1])).toEqual({ from: '2023–2024', to: 'Fall 2023' })
+      })
+      expect(await screen.findByText('Grace Okonkwo')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'FALL 2023' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+      await waitFor(() => {
+        expect(document.activeElement).toBe(
+          screen.getByRole('button', { name: 'Rename Fall 2023' }),
+        )
+      })
+    })
+
+    it('confirms before deleting, then focuses the next person', async () => {
+      const fetch = await startEditing((_url, init) =>
+        init?.method === 'DELETE'
+          ? { officers: list.slice(1).map(asRow), seats: [] }
+          : undefined,
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Priya Raman' }))
+      fireEvent.click(screen.getByRole('button', { name: 'DELETE' }))
+      expect(fetch.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false)
+
+      fireEvent.click(screen.getByRole('button', { name: 'REMOVE' }))
+      await waitFor(() => {
+        expect(fetch.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(true)
+      })
+      await waitFor(() => {
+        expect(document.activeElement).toBe(
+          screen.getByRole('button', { name: 'Edit Elena Vasquez' }),
+        )
+      })
+    })
+
+    it('shows the server refusal in the form', async () => {
+      await startEditing()
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() =>
+          Promise.resolve(
+            new Response(JSON.stringify({ error: 'Name the position.' }), {
+              status: 400,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          ),
+        ),
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Priya Raman' }))
+      fireEvent.click(screen.getByRole('button', { name: 'SAVE' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Name the position.')
     })
   })
 })

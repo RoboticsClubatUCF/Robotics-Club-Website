@@ -1112,7 +1112,7 @@ function OfficerSeats({
       .then((answer) => {
         setMessage({
           tone: 'success',
-          text: `${leaving.fullName} has been stood down. They are on the officers page now.`,
+          text: `${leaving.fullName} has been stood down.`,
         })
         if (lostMine(answer.revoked)) onLostDesks()
         reload()
@@ -1265,8 +1265,7 @@ function OfficerSeats({
           }}
         >
           <p>
-            {displacing.fullName}&rsquo;s term ends and they move to the
-            officers page, recorded as succeeded by {member.fullName}.
+            {displacing.fullName} leaves the board.
             {grantsDesks(displacing.position) &&
               displacing.user?.role !== 'ADMIN' &&
               ' They lose the officer desks.'}
@@ -1288,8 +1287,8 @@ function OfficerSeats({
         >
           <p>
             {standingDown.losesDesks
-              ? 'Their term ends and they lose officer access.'
-              : 'Their term ends and moves to the archive.'}
+              ? 'They leave the board and lose officer access.'
+              : 'They leave the board.'}
           </p>
           {standingDown.id === me.id && standingDown.losesDesks && me.role !== 'ADMIN' && (
             <p className="mt-3">

@@ -12,16 +12,13 @@ import { useApi } from '../../lib/api/useApi'
  * schema draws a ninth card with nothing edited here.
  *
  * It was a fixed eight until now, from a list in `content/home.ts` that the response only filled
- * in, and that was wrong in two directions. The club could not change the size of its own board
- * without a frontend edit; and an officer holding no seat — exactly what the Discord sync creates,
- * before anybody has given them a chair — had nowhere to be drawn, so a real officer was invisible
- * here while being an officer everywhere else.
+ * in, so the club could not change the size of its own board without a frontend edit.
  *
  * The empty chairs are still drawn, because that half of the old design was right: a club with no
  * treasurer this term still has a treasurer's seat, and "Seat open" says so where a missing card
  * would look like a shorter board.
  *
- * The card itself is `shared/OfficerCard` — the archive at `/officers` draws the same one.
+ * The card itself is `shared/OfficerCard` — the past officers page at `/officers` draws the same one.
  */
 export function OfficersSection() {
   const board = useApi<ApiOfficerBoard>('/officers')
@@ -31,16 +28,11 @@ export function OfficersSection() {
   const seats = ready ? board.data.seats : []
 
   /**
-   * Seated officers first, in the order the server sent them — it can see how the enum is declared
-   * and the browser cannot — then the empty chairs, then anybody serving without one.
-   *
-   * The seatless go last rather than in amongst the others, where a card would read as holding
-   * whichever seat came above it.
+   * Officers first, in the order the server sent them — it can see how the enum is declared and the
+   * browser cannot — then the empty chairs.
    */
-  const seated = officers.filter((officer) => officer.position !== null)
-  const held = new Set(seated.map((officer) => officer.position))
+  const held = new Set(officers.map((officer) => officer.position))
   const empty: OfficerPosition[] = seats.filter((seat) => !held.has(seat))
-  const seatless = officers.filter((officer) => officer.position === null)
 
   /**
    * How many frames to draw while waiting, and it can only be a guess: the count is the answer that
@@ -95,7 +87,7 @@ export function OfficersSection() {
             </li>
           ))}
 
-          {seated.map((officer) => (
+          {officers.map((officer) => (
             <li key={officer.id} className="flex">
               <OfficerCard
                 seat={seatLabel(officer.position)}
@@ -113,17 +105,6 @@ export function OfficersSection() {
                 name={null}
                 note="Seat open"
                 photoUrl={null}
-              />
-            </li>
-          ))}
-
-          {seatless.map((officer) => (
-            <li key={officer.id} className="flex">
-              <OfficerCard
-                seat={seatLabel(null)}
-                name={officer.fullName}
-                photoUrl={officer.photoUrl}
-                profileUrl={officer.profileUrl}
               />
             </li>
           ))}

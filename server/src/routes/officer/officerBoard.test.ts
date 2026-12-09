@@ -94,13 +94,10 @@ let parked: { id: string; position: string; temporary: string }[] = []
 
 const parkSeats = async () => {
   const held = await prisma.officerTerm.findMany({
-    where: { endedAt: null },
     select: { id: true, position: true },
   })
 
-  parked = held.flatMap((term) =>
-    term.position ? [{ id: term.id, position: term.position, temporary: PREFIX + term.id }] : [],
-  )
+  parked = held.map((term) => ({ id: term.id, position: term.position, temporary: PREFIX + term.id }))
   await prisma.$transaction(async (tx) => {
     await tx.officerSeat.createMany({
       data: parked.map(({ temporary }) => ({ position: temporary, nameKey: temporary })),
@@ -199,8 +196,8 @@ const seat = (cookie: string, userId: string, position: string | null) =>
 
 const openTermOf = (userId: string) =>
   prisma.officerTerm.findFirst({
-    where: { userId, endedAt: null },
-    select: { position: true, endedAt: true },
+    where: { userId },
+    select: { position: true },
   })
 
 describe('the seat desk', () => {
@@ -274,7 +271,7 @@ describe('the seat desk', () => {
     expect((await seat(officerCookie, officerId, 'MARKETING')).status).toBe(200)
     // And one term, not two.
     const terms = await prisma.officerTerm.count({
-      where: { userId: officerId, endedAt: null },
+      where: { userId: officerId },
     })
     expect(terms).toBe(1)
   })
@@ -285,7 +282,7 @@ describe('the seat desk', () => {
 
     expect(await openTermOf(officerId)).toMatchObject({ position: 'LAB_MANAGER' })
     expect(
-      await prisma.officerTerm.count({ where: { userId: officerId, endedAt: null } }),
+      await prisma.officerTerm.count({ where: { userId: officerId } }),
     ).toBe(1)
   })
 
@@ -294,7 +291,7 @@ describe('the seat desk', () => {
 
     expect((await seat(officerCookie, officerId, null)).status).toBe(400)
     expect((await seat(officerCookie, officerId, 'UNKNOWN')).status).toBe(400)
-    expect(await openTermOf(officerId)).toMatchObject({ position: 'VICE_PRESIDENT', endedAt: null })
+    expect(await openTermOf(officerId)).toMatchObject({ position: 'VICE_PRESIDENT' })
   })
 
   it('adds a custom seat, rejects duplicate names, and appoints its holder', async () => {
@@ -312,9 +309,9 @@ describe('the seat desk', () => {
     expect(current.board).toEqual(expect.arrayContaining([expect.objectContaining({ position })]))
   })
 
-  /** Standing down closes the term, which is exactly what puts somebody on the
-      public archive rather than removing them from the site. */
-  it('stands somebody down onto the archive', async () => {
+  /** Standing down removes the seat and writes nothing to the past officers list,
+      which is kept by hand. */
+  it('stands somebody down without adding them to the past officers list', async () => {
     await seat(officerCookie, officerId, 'PRESIDENT')
 
     const response = await send(
@@ -324,16 +321,8 @@ describe('the seat desk', () => {
     )
 
     expect(response.status).toBe(200)
-    expect(await openTermOf(officerId)).toBeNull()
-
-    const closed = await prisma.officerTerm.findFirst({
-      where: { userId: officerId },
-      select: { endedAt: true, endedReason: true, position: true },
-    })
-    // The seat is kept on the closed row: it is the record of what they held.
-    expect(closed?.position).toBe('PRESIDENT')
-    expect(closed?.endedAt).not.toBeNull()
-    expect(closed?.endedReason).toContain('Board Officer')
+    expect(await prisma.officerTerm.count({ where: { userId: officerId } })).toBe(0)
+    expect(await prisma.pastOfficer.count({ where: { userId: officerId } })).toBe(0)
   })
 
   it('404s standing down somebody who is not on the board', async () => {
@@ -494,9 +483,7 @@ describe('the semester desk', () => {
  * Handing a seat over, which is what rotation day actually is.
  *
  * The refusal above is right for an accident and wrong for a handover — eight seats changing
- * hands would be sixteen actions, and the archive would record eight people who simply stopped
- * rather than eight who were succeeded. So the take-over is one press, behind a confirmation, and
- * it writes the succession down.
+ * hands would be sixteen actions. So the take-over is one press, behind a confirmation.
  */
 describe('handing a seat over', () => {
   it('still refuses by default, so nobody is displaced by accident', async () => {
@@ -508,7 +495,7 @@ describe('handing a seat over', () => {
     expect(await openTermOf(officerId)).toMatchObject({ position: 'PRESIDENT' })
   })
 
-  it('closes the incumbent and seats the successor in one press', async () => {
+  it('removes the incumbent and seats the successor in one press', async () => {
     await seat(officerCookie, officerId, 'PRESIDENT')
 
     const response = await send('PATCH', '/api/officer/terms/seat', officerCookie, {
@@ -526,26 +513,6 @@ describe('handing a seat over', () => {
     expect(await openTermOf(officerId)).toBeNull()
   })
 
-  /** The succession is history, not a gap. "Stood down" and "handed over" are
-      different things and the archive has to tell them apart. */
-  it('records who succeeded whom', async () => {
-    await seat(officerCookie, officerId, 'PRESIDENT')
-    await send('PATCH', '/api/officer/terms/seat', officerCookie, {
-      userId: advisorId,
-      position: 'PRESIDENT',
-      takeOver: true,
-    })
-
-    const closed = await prisma.officerTerm.findFirst({
-      where: { userId: officerId, endedAt: { not: null } },
-      select: { endedReason: true, position: true },
-    })
-
-    expect(closed?.endedReason).toBe('Succeeded by Board Advisor')
-    // The seat stays on the closed row: it is the record of what they held.
-    expect(closed?.position).toBe('PRESIDENT')
-  })
-
   /**
    * One seat, one holder, at every instant. If the two writes were not in a
    * transaction a failure between them would leave the board with nobody in
@@ -560,7 +527,7 @@ describe('handing a seat over', () => {
     })
 
     const holders = await prisma.officerTerm.count({
-      where: { position: 'TREASURER', endedAt: null },
+      where: { position: 'TREASURER' },
     })
 
     expect(holders).toBe(1)
@@ -592,7 +559,7 @@ describe('handing a seat over', () => {
     })
 
     expect(
-      await prisma.officerTerm.count({ where: { userId: advisorId, endedAt: null } }),
+      await prisma.officerTerm.count({ where: { userId: advisorId } }),
     ).toBe(1)
     expect(await openTermOf(advisorId)).toMatchObject({ position: 'SECRETARY' })
     expect(await openTermOf(officerId)).toBeNull()
@@ -675,11 +642,8 @@ describe('the officer desks follow the board', () => {
     expect(await roleOf(adminId)).toBe(UserRole.ADMIN)
   })
 
-  /**
-   * A seat held since an earlier day is history. Moving it closes the old term rather than
-   * rewriting it, so the archive keeps the seat somebody held before.
-   */
-  it('keeps an older seat in the archive when somebody moves', async () => {
+  /** A move rewrites the seat in place, however long it has been held. */
+  it('moves an older seat in place', async () => {
     const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000)
     await prisma.officerTerm.create({
       data: {
@@ -694,17 +658,10 @@ describe('the officer desks follow the board', () => {
 
     const terms = await prisma.officerTerm.findMany({
       where: { userId: officerId },
-      orderBy: { startedAt: 'asc' },
-      select: { position: true, endedAt: true, endedReason: true },
+      select: { position: true, startedAt: true },
     })
 
-    expect(terms).toHaveLength(2)
-    expect(terms[0]).toMatchObject({
-      position: 'VICE_PRESIDENT',
-      endedReason: 'Moved to President',
-    })
-    expect(terms[0]?.endedAt).not.toBeNull()
-    expect(terms[1]).toMatchObject({ position: 'PRESIDENT', endedAt: null })
+    expect(terms).toEqual([{ position: 'PRESIDENT', startedAt: twoDaysAgo }])
   })
 })
 
@@ -751,7 +708,7 @@ describe('the handover', () => {
     change: Revoked & { joined: Person[]; left: Person[]; moved: Person[] }
   }
 
-  it('swaps the board in one press, roles and history together', async () => {
+  it('swaps the board in one press, roles together', async () => {
     await seat(officerCookie, officerId, 'PRESIDENT')
     await seat(officerCookie, outgoingId, 'TREASURER')
 
@@ -781,12 +738,8 @@ describe('the handover', () => {
     expect(await roleOf(advisorId)).toBe(UserRole.MEMBER)
     expect(await openTermOf(advisorId)).toMatchObject({ position: 'FACULTY_ADVISOR' })
 
-    const closed = await prisma.officerTerm.findFirst({
-      where: { userId: outgoingId },
-      select: { endedReason: true, endedAt: true },
-    })
-    expect(closed?.endedReason).toBe('Succeeded by Board Incoming')
-    expect(closed?.endedAt).not.toBeNull()
+    expect(await openTermOf(outgoingId)).toBeNull()
+    expect(await prisma.pastOfficer.count({ where: { userId: outgoingId } })).toBe(0)
 
     // Nobody else's term moved.
     const after = await desk()
