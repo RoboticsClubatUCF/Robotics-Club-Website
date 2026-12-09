@@ -1,0 +1,54 @@
+version: 2
+
+# Every merge to main deploys, so updates come weekly and grouped: one PR of
+# minor and patch bumps per ecosystem, majors on their own. Security updates
+# skip the schedule and the cooldown.
+
+updates:
+  - package-ecosystem: npm
+    directories:
+      - /web
+      - /server
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 3
+    groups:
+      minor-and-patch:
+        patterns: ['*']
+        update-types: [minor, patch]
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: docker
+    directories:
+      - /server
+      - /server/orca
+    schedule:
+      interval: weekly
+      day: monday
+    ignore:
+      # Node 24 is pinned in CI and locally too; Orca's AppImage is built for 24.04.
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+      - dependency-name: ubuntu
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: docker-compose
+    directory: /server
+    schedule:
+      interval: weekly
+      day: monday
+    ignore:
+      # A Postgres major needs a dump and restore of the live database.
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
