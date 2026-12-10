@@ -4,6 +4,7 @@ import { SiteLayout } from './components/layout/SiteLayout'
 import { SessionProvider } from './lib/auth/auth'
 import { DashboardLayout } from './components/dashboard/DashboardLayout'
 import { AboutPage } from './pages/public/AboutPage'
+import { CookiesPage } from './pages/public/CookiesPage'
 import { EventsPage } from './pages/public/EventsPage'
 import { HomePage } from './pages/public/HomePage'
 import { JoinPage } from './pages/auth/JoinPage'
@@ -63,9 +64,6 @@ const OfficerPrintOperatorsPage = lazy(async () => ({
 const OfficerSlicerProfilesPage = lazy(async () => ({
   default: (await import('./pages/officer/OfficerSlicerProfilesPage')).OfficerSlicerProfilesPage,
 }))
-const OfficerPrintUsagePage = lazy(async () => ({
-  default: (await import('./pages/officer/OfficerPrintUsagePage')).OfficerPrintUsagePage,
-}))
 const OfficerProjectsPage = lazy(async () => ({
   default: (await import('./pages/officer/OfficerProjectsPage')).OfficerProjectsPage,
 }))
@@ -77,6 +75,9 @@ const OfficerSemestersPage = lazy(async () => ({
 }))
 const OfficerSponsorsPage = lazy(async () => ({
   default: (await import('./pages/officer/OfficerSponsorsPage')).OfficerSponsorsPage,
+}))
+const OfficerStatisticsPage = lazy(async () => ({
+  default: (await import('./pages/officer/OfficerStatisticsPage')).OfficerStatisticsPage,
 }))
 const OfficerSurveyPage = lazy(async () => ({
   default: (await import('./pages/officer/OfficerSurveyPage')).OfficerSurveyPage,
@@ -214,6 +215,7 @@ function App() {
                   three of `/sponsors`, which is why there's one desk and not three. */}
               <Route path="officer/sponsors" element={<OfficerSponsorsPage part="sponsors" />} />
               <Route path="officer/sponsors/tiers" element={<OfficerSponsorsPage part="tiers" />} />
+              <Route path="officer/sponsors/contributions" element={<OfficerSponsorsPage part="contributions" />} />
               <Route path="officer/projects" element={<OfficerProjectsPage part="all" />} />
               <Route path="officer/projects/new" element={<OfficerProjectsPage part="new" />} />
               <Route path="officer/projects/again" element={<OfficerProjectsPage part="again" />} />
@@ -221,9 +223,18 @@ function App() {
               {/* Under the queue, like the survey's questions under the survey: the same
                   officers, and PRINT QUEUE stays lit while either is open. */}
               <Route path="officer/print/profiles" element={<OfficerSlicerProfilesPage />} />
-              <Route path="officer/print/usage" element={<OfficerPrintUsagePage />} />
+              <Route path="officer/print/usage" element={<Navigate to="/dashboard/officer/statistics/filament" replace />} />
               <Route path="officer/print/operators" element={<OfficerPrintOperatorsPage />} />
               <Route path="officer/equipment" element={<OfficerEquipmentPage />} />
+              <Route path="officer/statistics" element={<Navigate to="/dashboard/officer/statistics/members" replace />} />
+              <Route path="officer/statistics/members" element={<OfficerStatisticsPage part="members" />} />
+              <Route path="officer/statistics/lab" element={<OfficerStatisticsPage part="lab" />} />
+              <Route path="officer/statistics/money" element={<OfficerStatisticsPage part="money" />} />
+              <Route path="officer/statistics/printing" element={<OfficerStatisticsPage part="printing" />} />
+              <Route path="officer/statistics/borrowing" element={<OfficerStatisticsPage part="borrowing" />} />
+              <Route path="officer/statistics/filament" element={<OfficerStatisticsPage part="filament" />} />
+              <Route path="officer/statistics/activity" element={<OfficerStatisticsPage part="activity" />} />
+              <Route path="officer/statistics/survey" element={<OfficerStatisticsPage part="survey" />} />
             </Route>
             {/* Dues moved inside the dashboard. This stays because the address is out in
                 the world: it's in browser histories, and it was the Stripe `return_url`
@@ -241,6 +252,7 @@ function App() {
             <Route path="events" element={<EventsPage />} />
             <Route path="sponsors" element={<SponsorsPage />} />
             <Route path="about" element={<AboutPage />} />
+            <Route path="cookies" element={<CookiesPage />} />
             <Route path="projects" element={<ProjectsPage />} />
             <Route path="projects/:slug" element={<ProjectPage />} />
             {/* A section of the project rather than a page of its own: it reads the same

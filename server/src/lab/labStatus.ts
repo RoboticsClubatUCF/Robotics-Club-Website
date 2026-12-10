@@ -1,4 +1,5 @@
 import { prisma } from '../core/db.js'
+import { LabCloseReason } from '../generated/prisma/enums.js'
 import {
   type BotMessage,
   type MessageComponents,
@@ -51,6 +52,25 @@ import {
 
 /** The one row. See `LabStatus` in `schema.prisma` for why it has a fixed id. */
 const CURRENT = 'current'
+
+/**
+ * The `lab_sessions` write that goes with a change to `open`. Every caller runs it in the
+ * same transaction as the `lab_status` write, and only when `open` actually changed, so the
+ * log and the row can't drift. Closing ends whichever session is running; there is at most one.
+ */
+function sessionWrite(
+  open: boolean,
+  at: Date,
+  byId: string | null,
+  reason: LabCloseReason,
+) {
+  return open
+    ? prisma.labSession.create({ data: { openedAt: at, openedById: byId } })
+    : prisma.labSession.updateMany({
+        where: { closedAt: null },
+        data: { closedAt: at, closedById: byId, closeReason: reason },
+      })
+}
 
 /**
  * "Ten at night" means ten at night in Orlando — not UTC, where the server's
@@ -495,26 +515,30 @@ async function flip(
     landed = written.landed
   }
 
-  await prisma.labStatus.upsert({
-    where: { id: CURRENT },
-    create: {
-      id: CURRENT,
-      open,
-      changedAt: now,
-      changedById: by.id,
-      discordChannelId: labChannelId,
-      discordMessageId: messageId,
-      discordSynced: landed,
-    },
-    update: {
-      open,
-      changedAt: now,
-      changedById: by.id,
-      discordChannelId: labChannelId,
-      discordMessageId: messageId,
-      discordSynced: landed,
-    },
-  })
+  await prisma.$transaction([
+    prisma.labStatus.upsert({
+      where: { id: CURRENT },
+      create: {
+        id: CURRENT,
+        open,
+        changedAt: now,
+        changedById: by.id,
+        discordChannelId: labChannelId,
+        discordMessageId: messageId,
+        discordSynced: landed,
+      },
+      update: {
+        open,
+        changedAt: now,
+        changedById: by.id,
+        discordChannelId: labChannelId,
+        discordMessageId: messageId,
+        discordSynced: landed,
+      },
+    }),
+    // A first-ever flip to closed finds no session to end, which is right.
+    sessionWrite(open, now, by.id, LabCloseReason.OFFICER),
+  ])
 
   return { status: 'changed', state: next }
 }
@@ -908,17 +932,21 @@ export async function reconcileLabStatus(
   if (!row) {
     // No row at all and a sign in the channel: adopt it, attributed to nobody,
     // because nobody here pressed anything.
-    await prisma.labStatus.create({
-      data: {
-        id: CURRENT,
-        open: adoptable,
-        changedAt: now,
-        changedById: null,
-        discordChannelId: labChannelId,
-        discordMessageId: message.messageId,
-        discordSynced: signAgrees,
-      },
-    })
+    await prisma.$transaction([
+      prisma.labStatus.create({
+        data: {
+          id: CURRENT,
+          open: adoptable,
+          changedAt: now,
+          changedById: null,
+          discordChannelId: labChannelId,
+          discordMessageId: message.messageId,
+          discordSynced: signAgrees,
+        },
+      }),
+      // No row before means closed before, so only an adopted OPEN is a change.
+      ...(adoptable ? [sessionWrite(true, now, null, LabCloseReason.DISCORD)] : []),
+    ])
 
     return { adopted: true, open: says }
   }
@@ -946,19 +974,24 @@ export async function reconcileLabStatus(
     return { adopted: false, open: says }
   }
 
-  await prisma.labStatus.update({
-    where: { id: CURRENT },
-    data: {
-      open: adoptable,
-      changedAt: now,
-      // Nobody here did this. Attributing a message somebody edited in Discord to
-      // whoever last used the dashboard puts their name on someone else's decision.
-      changedById: null,
-      discordChannelId: labChannelId,
-      discordMessageId: message.messageId,
-      discordSynced: signAgrees,
-    },
-  })
+  await prisma.$transaction([
+    prisma.labStatus.update({
+      where: { id: CURRENT },
+      data: {
+        open: adoptable,
+        changedAt: now,
+        // Nobody here did this. Attributing a message somebody edited in Discord to
+        // whoever last used the dashboard puts their name on someone else's decision.
+        changedById: null,
+        discordChannelId: labChannelId,
+        discordMessageId: message.messageId,
+        discordSynced: signAgrees,
+      },
+    }),
+    // Somebody edited the sign. The curfew's own close runs before this in the sweep,
+    // so an open row reaching here overnight has already been closed as CURFEW.
+    sessionWrite(adoptable, now, null, LabCloseReason.DISCORD),
+  ])
 
   console.log(
     adoptable === says
@@ -997,18 +1030,21 @@ export async function sweepLabStatus(
    * a locked building all night isn't worth protecting the rename budget for.
    */
   if (row?.open && !buildingOpen(now)) {
-    await prisma.labStatus.update({
-      where: { id: CURRENT },
-      data: {
-        open: false,
-        changedAt: now,
-        // Nobody closed it. Attributing this to whoever opened the lab at six
-        // would put their name on someone else's decision — and "Closed 3 minutes
-        // ago" beside "the building is shut until 8am" says what happened anyway.
-        changedById: null,
-        discordSynced: false,
-      },
-    })
+    await prisma.$transaction([
+      prisma.labStatus.update({
+        where: { id: CURRENT },
+        data: {
+          open: false,
+          changedAt: now,
+          // Nobody closed it. Attributing this to whoever opened the lab at six
+          // would put their name on someone else's decision — and "Closed 3 minutes
+          // ago" beside "the building is shut until 8am" says what happened anyway.
+          changedById: null,
+          discordSynced: false,
+        },
+      }),
+      sessionWrite(false, now, null, LabCloseReason.CURFEW),
+    ])
 
     await pushLabStatus()
     return { closed: true, adopted: false, retried: false }

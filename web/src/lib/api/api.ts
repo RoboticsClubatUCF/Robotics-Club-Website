@@ -1425,6 +1425,19 @@ export type ApiSponsorship = {
   footnotes: string | null
 }
 
+/** Money or goods a sponsor gave, as the sponsors desk records it. Officer-only. */
+export type ApiSponsorContribution = {
+  id: string
+  sponsorId: string
+  amountCents: number
+  inKind: boolean
+  /** A calendar day, `YYYY-MM-DD`. */
+  receivedOn: string
+  note: string | null
+  createdAt: string
+  recordedBy: { fullName: string } | null
+}
+
 /**
  * Everything the sponsor desk draws, in one read.
  *
@@ -1437,7 +1450,190 @@ export type ApiSponsorDesk = {
   sponsors: ApiManagedSponsor[]
   tiers: { tier: SponsorTier; offer: ApiTierOffer | null }[]
   footnotes: string | null
+  contributions: ApiSponsorContribution[]
 }
+
+/** One semester's window on the statistics desk: from the end of the term before. */
+export type ApiStatsTerm = {
+  year: number
+  season: ApiTerm['season']
+  from: string
+  to: string
+}
+
+/**
+ * `GET /api/officer/statistics`. Every `terms` array lines up with the top-level `terms`,
+ * oldest first, the last being the semester we're in. Money is in cents.
+ */
+export type ApiStatistics = {
+  generatedAt: string
+  terms: ApiStatsTerm[]
+  members: {
+    /** The first dues payment, or null if there are none. */
+    since: string | null
+    now: { inGoodStanding: number; accounts: number }
+    /** Dues figures are null for summer, which isn't charged for, and before `since`. */
+    terms: {
+      signups: number
+      members: number | null
+      paid: number | null
+      granted: number | null
+      returning: number | null
+      new: number | null
+    }[]
+    /**
+     * Each semester's members followed into the next paid semester and a year on. Null where
+     * either end is unknown, or hasn't happened yet.
+     */
+    retention: {
+      members: number | null
+      keptNext: number | null
+      keptYear: number | null
+      new: number | null
+      newKeptNext: number | null
+    }[]
+    active: {
+      /**
+       * The first recorded sign-in. Members only; a semester without dues is all null, and one
+       * that began before this has null `signedIn`, `active` and `idle`.
+       */
+      since: string | null
+      terms: {
+        signedIn: number | null
+        printed: number | null
+        borrowed: number | null
+        onProject: number | null
+        /** Members who did any of the four. */
+        active: number | null
+        /** Members (paid or granted) who did none of them. */
+        idle: number | null
+      }[]
+    }
+  }
+  lab: {
+    /** When the log began; null until the lab first opens after it shipped. */
+    since: string | null
+    open: boolean
+    allTimeHours: number
+    /** All null for a semester that ended before `since`. */
+    terms: {
+      hours: number | null
+      sessions: number | null
+      days: number | null
+      averageHours: number | null
+      closedByCurfew: number | null
+    }[]
+    /** Hours open by weekday and hour; null before the log began. */
+    week: {
+      current: ApiLabWeek | null
+      last: ApiLabWeek | null
+      allTime: ApiLabWeek | null
+    }
+  }
+  money: {
+    allTime: ApiMoneyTotals
+    /** A source is null for a semester that ended before its first record. */
+    terms: ApiMoneyTerm[]
+    sponsors: { id: string; name: string; cash: number; inKind: number }[]
+  }
+  printing: {
+    terms: {
+      submitted: number
+      members: number
+      done: number
+      rejected: number
+      /** Rejected after it was put on a printer: failed or cancelled. */
+      stopped: number
+      grams: number
+      /** Null when none of the finished prints carried a slicer estimate. */
+      printHours: number | null
+      medianTurnaroundHours: number | null
+      trained: number
+    }[]
+    recentRejections: {
+      id: string
+      fileName: string
+      settledAt: string
+      stopped: boolean
+      note: string | null
+      project: string | null
+    }[]
+  }
+  equipment: {
+    overdueNow: number
+    mostBorrowed: { id: string; name: string; loans: number }[]
+    terms: {
+      requested: number
+      checkedOut: number
+      borrowers: number
+      returned: number
+      returnedLate: number
+    }[]
+  }
+  activity: {
+    terms: {
+      projects: number
+      projectSeats: number
+      clubEvents: number
+      projectEvents: number
+      contactMessages: number
+    }[]
+    /** This semester's projects, from its start to now. */
+    projects: ApiProjectHealth[]
+  }
+  survey: {
+    /** Indexes into `terms`: the last four semesters whose members are known. */
+    terms: number[]
+    questions: ApiSurveyBreakdown[]
+  }
+}
+
+/**
+ * The campus week, Monday first, by weekday and hour: hours the lab was open in each, and hours
+ * of the range in each. `hours[day][hour] / slots[day][hour]` is how often it was open then.
+ */
+export type ApiLabWeek = {
+  from: string
+  to: string
+  hours: number[][]
+  slots: number[][]
+}
+
+export type ApiProjectHealth = {
+  id: string
+  slug: string
+  title: string
+  status: 'CONCEPT' | 'IN_PROGRESS' | 'COMPLETED' | 'ARCHIVED'
+  leads: number
+  /** Everyone on it, leads included. */
+  members: number
+  /** Meetings its schedule has held so far, cancelled ones left out. */
+  meetings: number
+  events: number
+  prints: number
+}
+
+/** One choice question; each column's `counts` line up with `options`. */
+export type ApiSurveyBreakdown = {
+  id: string
+  prompt: string
+  multi: boolean
+  options: { id: string; label: string }[]
+  terms: ApiSurveyColumn[]
+  everyone: ApiSurveyColumn
+}
+
+export type ApiSurveyColumn = { answered: number; counts: number[] }
+
+export type ApiMoneyTotals = {
+  dues: number
+  printCredit: number
+  sponsorCash: number
+  sponsorInKind: number
+  total: number
+}
+
+export type ApiMoneyTerm = { [K in keyof ApiMoneyTotals]: number | null }
 
 /** Built-in position keys and custom seats. */
 export type OfficerPosition =

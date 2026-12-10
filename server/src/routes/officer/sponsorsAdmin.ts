@@ -23,6 +23,8 @@ import { type AuthEnv, originGuard, requireAuth } from '../../auth/session.js'
  *   PUT    /api/officer/sponsors/tiers/:tier     -> publish what a level costs
  *   DELETE /api/officer/sponsors/tiers/:tier     -> take that level off the sheet
  *   PUT    /api/officer/sponsors/sheet           -> the fine print under the grid
+ *   POST   /api/officer/sponsors/contributions   -> record money or goods received
+ *   DELETE /api/officer/sponsors/contributions/:id -> remove a mistaken entry
  *
  * One desk for the sponsor list, the tier sheet, and its fine print.
  *
@@ -68,6 +70,24 @@ const managedSponsorSelect = {
   active: true,
   createdAt: true,
 } as const
+
+/** A contribution as the desk lists it. Officer-only: none of this is public. */
+const contributionSelect = {
+  id: true,
+  sponsorId: true,
+  amountCents: true,
+  inKind: true,
+  receivedOn: true,
+  note: true,
+  createdAt: true,
+  recordedBy: { select: { fullName: true } },
+} as const
+
+/** `receivedOn` is a Postgres DATE, so the day goes out as the day, never as an instant. */
+const asDay = <T extends { receivedOn: Date }>(row: T) => ({
+  ...row,
+  receivedOn: row.receivedOn.toISOString().slice(0, 10),
+})
 
 /** A tier's sheet, as both sides answer it. */
 export const tierOfferSelect = {
@@ -198,7 +218,7 @@ async function getSponsor(id: string) {
  * is the row an officer has to see in order to publish.
  */
 sponsorsAdmin.get('/', requireAuth, requireOfficer, async (c) => {
-  const [sponsors, offers, footnotes] = await Promise.all([
+  const [sponsors, offers, footnotes, contributions] = await Promise.all([
     prisma.sponsor.findMany({
       // Hidden ones last, then the club's ranking, then alphabetical — the public list's
       // order with the hidden rows pushed under it, so the desk and the page read top to
@@ -208,6 +228,10 @@ sponsorsAdmin.get('/', requireAuth, requireOfficer, async (c) => {
     }),
     prisma.sponsorTierOffer.findMany({ select: tierOfferSelect }),
     sheetFootnotes(),
+    prisma.sponsorContribution.findMany({
+      orderBy: [{ receivedOn: 'desc' }, { createdAt: 'desc' }],
+      select: contributionSelect,
+    }),
   ])
 
   const written = new Map(offers.map((offer) => [offer.tier, offer]))
@@ -216,6 +240,7 @@ sponsorsAdmin.get('/', requireAuth, requireOfficer, async (c) => {
     sponsors,
     tiers: TIERS.map((tier) => ({ tier, offer: written.get(tier) ?? null })),
     footnotes,
+    contributions: contributions.map(asDay),
   })
 })
 
@@ -323,6 +348,69 @@ sponsorsAdmin.delete(
   },
 )
 
+// ------------------------------------------------------------ contributions
+//
+// Before `/:id` for the same reason as the tiers.
+
+const contributionBody = z.object({
+  sponsorId: z.string().min(1),
+  /** Up to a million dollars, which no student club has had to record in one go. */
+  amountCents: z.number().int().min(1).max(100_000_000),
+  inKind: z.boolean().default(false),
+  receivedOn: z.iso.date(),
+  note: z.string().trim().max(200).nullable().optional(),
+})
+
+sponsorsAdmin.post(
+  '/contributions',
+  originGuard,
+  requireAuth,
+  requireOfficer,
+  writes,
+  validate('json', contributionBody),
+  async (c) => {
+    const user = c.get('user')
+    const { sponsorId, amountCents, inKind, receivedOn, note } = c.req.valid('json')
+    await getSponsor(sponsorId)
+
+    const day = new Date(`${receivedOn}T00:00:00Z`)
+    // A day ahead of UTC is allowed, so an evening in Orlando can record today.
+    if (day.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
+      throw new HTTPException(400, { message: 'That date is in the future.' })
+    }
+
+    const contribution = await prisma.sponsorContribution.create({
+      data: {
+        sponsorId,
+        amountCents,
+        inKind,
+        receivedOn: day,
+        note: note || null,
+        recordedById: user.id,
+      },
+      select: contributionSelect,
+    })
+
+    return c.json(asDay(contribution), 201)
+  },
+)
+
+sponsorsAdmin.delete(
+  '/contributions/:id',
+  originGuard,
+  requireAuth,
+  requireOfficer,
+  writes,
+  async (c) => {
+    const { count } = await prisma.sponsorContribution.deleteMany({
+      where: { id: c.req.param('id') },
+    })
+    if (count === 0) throw new HTTPException(404, { message: 'No such contribution.' })
+
+    return c.json({ deleted: true })
+  },
+)
+
 // ------------------------------------------------------------------ the list
 
 sponsorsAdmin.post(
@@ -412,8 +500,8 @@ sponsorsAdmin.patch(
  * Remove a sponsor outright.
  *
  * Hiding is the right way off the list nearly every time; this is the other case — a typo,
- * a duplicate, a company added to the wrong club. Nothing references a sponsor, so unlike
- * the equipment desk's delete this needs no warning about what it costs.
+ * a duplicate, a company added to the wrong club. A sponsor with contributions recorded is
+ * history rather than a typo, so it's refused (the foreign key would refuse it anyway).
  */
 sponsorsAdmin.delete(
   '/:id',
@@ -423,6 +511,15 @@ sponsorsAdmin.delete(
   writes,
   async (c) => {
     const sponsor = await getSponsor(c.req.param('id'))
+
+    const given = await prisma.sponsorContribution.count({
+      where: { sponsorId: sponsor.id },
+    })
+    if (given > 0) {
+      throw new HTTPException(409, {
+        message: `${sponsor.name} has contributions recorded. Hide it instead.`,
+      })
+    }
 
     await prisma.sponsor.delete({ where: { id: sponsor.id } })
 

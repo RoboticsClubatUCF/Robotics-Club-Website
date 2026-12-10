@@ -161,30 +161,34 @@ model User {
   createdAt                 DateTime  @default(now()) @map("created_at")
   updatedAt                 DateTime  @updatedAt @map("updated_at")
 
-  posts             Post[]
-  projects          ProjectMember[]
-  sessions          Session[]
+  posts                Post[]
+  projects             ProjectMember[]
+  sessions             Session[]
   // Singular, not lists: `userId` is unique on both, so one live link each.
-  passwordReset     PasswordReset?
-  emailChange       EmailChange?
-  memberSurvey      MemberSurvey?
-  duesPayments      DuesPayment[]
-  grantedDues       DuesPayment[]           @relation("grantedDues")
-  createdEvents     Event[]                 @relation("createdEvents")
-  storedFiles       StoredFile[]
-  printRequests     PrintRequest[]
-  printCredit       PrintCredit[]
-  decidedPrints     PrintRequest[]          @relation("decidedPrints")
-  printQueueGrants  User[]                  @relation("printQueueGrants")
-  loans             EquipmentLoan[]
-  decidedLoans      EquipmentLoan[]         @relation("decidedLoans")
-  officerTerms      OfficerTerm[]
-  pastOfficers      PastOfficer[]
-  termOverrides     TermOverride[]          @relation("termOverrides")
-  labChanges        LabStatus[]             @relation("labChanges")
-  documentsAuthored ProjectDocumentAuthor[]
-  slicerProfiles    SlicerProfile[]
-  slicerTraining    SlicerTraining?
+  passwordReset        PasswordReset?
+  emailChange          EmailChange?
+  memberSurvey         MemberSurvey?
+  duesPayments         DuesPayment[]
+  grantedDues          DuesPayment[]           @relation("grantedDues")
+  createdEvents        Event[]                 @relation("createdEvents")
+  storedFiles          StoredFile[]
+  printRequests        PrintRequest[]
+  printCredit          PrintCredit[]
+  decidedPrints        PrintRequest[]          @relation("decidedPrints")
+  printQueueGrants     User[]                  @relation("printQueueGrants")
+  loans                EquipmentLoan[]
+  decidedLoans         EquipmentLoan[]         @relation("decidedLoans")
+  officerTerms         OfficerTerm[]
+  pastOfficers         PastOfficer[]
+  termOverrides        TermOverride[]          @relation("termOverrides")
+  labChanges           LabStatus[]             @relation("labChanges")
+  labOpened            LabSession[]            @relation("labOpened")
+  labClosed            LabSession[]            @relation("labClosed")
+  sponsorContributions SponsorContribution[]   @relation("sponsorContributions")
+  termVisits           TermVisit[]
+  documentsAuthored    ProjectDocumentAuthor[]
+  slicerProfiles       SlicerProfile[]
+  slicerTraining       SlicerTraining?
 
   @@index([active])
   // Matches the default roster query: filter on active, sort by role then name.
@@ -1525,9 +1529,40 @@ model Sponsor {
   active     Boolean     @default(true)
   createdAt  DateTime    @default(now()) @map("created_at")
 
+  contributions SponsorContribution[]
+
   @@index([tier])
   @@index([active, tier])
   @@map("sponsors")
+}
+
+/// Money or goods a sponsor gave the club, as the treasurer records it on the sponsors desk.
+///
+/// In-kind gifts carry an estimated value in `amountCents` so totals can include them, and
+/// `inKind` keeps them apart from cash on the statistics desk. `receivedOn` is a calendar day
+/// rather than an instant: a cheque arrives on a date, not at a time.
+///
+/// The sponsor relation is `Restrict`. Deleting a sponsor is for typos, and a sponsor with money
+/// against it is history, so the desk refuses and asks for HIDE instead.
+model SponsorContribution {
+  id String @id @default(uuid(7))
+
+  sponsorId String  @map("sponsor_id")
+  sponsor   Sponsor @relation(fields: [sponsorId], references: [id], onDelete: Restrict)
+
+  amountCents Int      @map("amount_cents")
+  inKind      Boolean  @default(false) @map("in_kind")
+  receivedOn  DateTime @map("received_on") @db.Date
+  note        String?
+
+  recordedById String? @map("recorded_by_id")
+  recordedBy   User?   @relation("sponsorContributions", fields: [recordedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([receivedOn])
+  @@index([sponsorId])
+  @@map("sponsor_contributions")
 }
 
 /// What a level costs and what the club promises for it — one row per tier.
@@ -2282,9 +2317,8 @@ model DuesPayment {
 ///
 /// One row, and the id is what makes that true. It defaults to `current` and every read and write
 /// goes through that key, so this is an upsert rather than a `findFirst` over a table that could
-/// quietly grow a second, contrary answer. There is no history here on purpose: what the landing
-/// page and the Discord channel show is one boolean, and a log of every evening the lab was
-/// unlocked is a different feature nobody has asked for.
+/// quietly grow a second, contrary answer. The history is `LabSession`, written beside every
+/// change to `open`.
 ///
 /// Closed is the default and has to be. A row that has never been written — a fresh database, the
 /// minute before the first officer presses anything — must not tell anybody the lab is open,
@@ -2337,6 +2371,57 @@ model LabStatus {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("lab_status")
+}
+
+/// Why a lab session ended.
+enum LabCloseReason {
+  /// Somebody pressed close, on the dashboard or the Discord button.
+  OFFICER
+  /// The ten-minute sweep closed it because the building shut.
+  CURFEW
+  /// The sign in Discord was edited to CLOSED and the sweep adopted it.
+  DISCORD
+}
+
+/// One stretch of the lab being open, for the statistics desk.
+///
+/// Written in the same transaction as every `LabStatus` change to `open`, so the two can't
+/// disagree. At most one row has no `closedAt`: the session running now. The migration
+/// backfilled that one if the lab was open at deploy; there is nothing older to recover.
+///
+/// `openedById` is null when nobody here pressed anything: a Discord officer with no account, or
+/// a sign edited by hand and adopted.
+model LabSession {
+  id String @id @default(uuid(7))
+
+  openedAt   DateTime @map("opened_at")
+  openedById String?  @map("opened_by_id")
+  openedBy   User?    @relation("labOpened", fields: [openedById], references: [id], onDelete: SetNull)
+
+  closedAt    DateTime?       @map("closed_at")
+  closedById  String?         @map("closed_by_id")
+  closedBy    User?           @relation("labClosed", fields: [closedById], references: [id], onDelete: SetNull)
+  closeReason LabCloseReason? @map("close_reason")
+
+  @@index([openedAt])
+  @@index([closedAt])
+  @@map("lab_sessions")
+}
+
+/// Who used the site signed in, by semester: one row per person per term, written the first time
+/// `GET /api/auth/me` sees them in it (`stats/termVisits.ts`). The statistics desk's active
+/// members count these. Sessions are deleted when they lapse, so they keep no history of their own.
+model TermVisit {
+  userId String @map("user_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  termYear   Int    @map("term_year")
+  termSeason Season @map("term_season")
+  firstAt    DateTime @map("first_at")
+
+  @@id([userId, termYear, termSeason])
+  @@index([termYear, termSeason])
+  @@map("term_visits")
 }
 
 // ------------------------------------------------------------ member survey

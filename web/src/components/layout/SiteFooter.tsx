@@ -1,3 +1,4 @@
+import { Link } from 'react-router'
 import { BrandMark } from './BrandMark'
 import { ThemeToggle } from './ThemeToggle'
 import { SocialLinks } from '../shared/SocialLinks'
@@ -25,6 +26,16 @@ export function SiteFooter() {
         <span className="text-faint font-mono text-[10px] leading-[1.6] font-medium tracking-[0.14em]">
           RCCF · UNIVERSITY OF CENTRAL FLORIDA · ORLANDO, FL
         </span>
+        {/* Where the cookie notice points, kept here once the notice is closed. */}
+        <span aria-hidden className="text-faint font-mono text-[10px]">
+          ·
+        </span>
+        <Link
+          to="/cookies"
+          className="text-dim hover:text-primary -my-3.5 inline-flex min-h-11 shrink-0 items-center font-mono text-[10px] font-medium tracking-[0.14em] focus-visible:outline-primary focus-visible:outline-2 focus-visible:outline-offset-2 wide:my-0 wide:min-h-0"
+        >
+          COOKIES
+        </Link>
       </div>
 
       {/* The social row and the switch travel together as one right-hand cluster, rather than as a

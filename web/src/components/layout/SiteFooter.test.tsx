@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { SiteFooter } from './SiteFooter'
 import { socialMarks } from '../shared/socialMarks'
@@ -11,7 +12,7 @@ import { socialLinks } from '../../content/home'
  */
 describe('SiteFooter', () => {
   it('sends every social link to its own tab, safely', () => {
-    render(<SiteFooter />)
+    renderFooter()
 
     expect(socialLinks.length).toBeGreaterThan(0)
     for (const link of socialLinks) {
@@ -31,7 +32,7 @@ describe('SiteFooter', () => {
    * would catch.
    */
   it('names each account in words, since the link no longer shows any', () => {
-    render(<SiteFooter />)
+    renderFooter()
 
     for (const link of socialLinks) {
       expect(
@@ -47,6 +48,12 @@ describe('SiteFooter', () => {
    * than as a broken footer. That is the right failure, but it is a quiet one — this is what says
    * so out loud.
    */
+  it('links to the cookies page, so it can be found after the notice is closed', () => {
+    renderFooter()
+
+    expect(screen.getByRole('link', { name: 'COOKIES' })).toHaveAttribute('href', '/cookies')
+  })
+
   it('has a mark for every account in the list', () => {
     for (const link of socialLinks) {
       expect(socialMarks[link.label], link.label).toBeDefined()
@@ -59,7 +66,7 @@ describe('SiteFooter', () => {
    * destination, and the bar was already three things wide at 320px.
    */
   it('carries the theme switch', () => {
-    render(<SiteFooter />)
+    renderFooter()
 
     expect(screen.getByRole('button', { name: /switch to .* theme/i })).toBeInTheDocument()
   })
@@ -71,7 +78,7 @@ describe('SiteFooter', () => {
    * row at width.
    */
   it('puts it at the end of the row, past the last social link', () => {
-    render(<SiteFooter />)
+    renderFooter()
 
     const last = screen.getByRole('link', {
       name: socialName(socialLinks[socialLinks.length - 1]!.label),
@@ -83,6 +90,15 @@ describe('SiteFooter', () => {
     ).toBeTruthy()
   })
 })
+
+/** Inside a router, for the COOKIES link. */
+function renderFooter() {
+  return render(
+    <MemoryRouter>
+      <SiteFooter />
+    </MemoryRouter>,
+  )
+}
 
 /** What the anchor is named: the mark's own spelling, or the raw label where
     there is no mark and the footer prints the word instead. */

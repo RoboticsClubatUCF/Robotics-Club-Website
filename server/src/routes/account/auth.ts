@@ -24,6 +24,7 @@ import {
   originGuard,
   setSessionCookie,
 } from '../../auth/session.js'
+import { noteVisit } from '../../stats/termVisits.js'
 
 /**
  * Signing in, signing out, and who is asking.
@@ -224,6 +225,8 @@ auth.get('/me', optionalAuth, async (c) => {
 
   if (!user) return c.json({ user: null })
 
+  // Not awaited: it's bookkeeping for the statistics desk and never holds up the page.
+  void noteVisit(user.id)
   return c.json({ user: shape(user) })
 })
 

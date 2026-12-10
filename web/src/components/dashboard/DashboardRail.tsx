@@ -11,6 +11,7 @@ import {
   PROJECTS_DESK_PAGES,
   OFFICER_PAGES,
   SPONSORS_PAGES,
+  STATISTICS_PAGES,
   SURVEY_PAGES,
   projectPages,
   within,
@@ -248,6 +249,7 @@ export function DashboardRail({
                     <>
                       <LockedRow>PRINT QUEUE</LockedRow>
                       <LockedRow>EQUIPMENT</LockedRow>
+                      <LockedRow>STATISTICS</LockedRow>
                     </>
                   )}
                 </>
@@ -284,6 +286,7 @@ export function DashboardRail({
                       <NavLink to="/dashboard/officer/equipment" className={linkClass}>
                         EQUIPMENT
                       </NavLink>
+                      <RailSection label="STATISTICS" pages={STATISTICS_PAGES} />
                     </>
                   )}
                 </>

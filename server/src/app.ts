@@ -34,6 +34,7 @@ import { projectManage } from './routes/projects/projectManage.js'
 import { signup } from './routes/account/signup.js'
 import { slicerProfiles } from './routes/officer/slicerProfiles.js'
 import { sponsorsAdmin } from './routes/officer/sponsorsAdmin.js'
+import { statisticsDesk } from './routes/officer/statistics.js'
 import { stripeWebhook } from './routes/webhooks/stripeWebhook.js'
 import { survey } from './routes/member/survey.js'
 import { surveyAdmin } from './routes/officer/surveyAdmin.js'
@@ -169,6 +170,8 @@ app.route('/api/officer/sponsors', sponsorsAdmin)
 app.route('/api/officer/past-officers', pastOfficers)
 // And the printers, processes and filaments the slicer offers, which the worker resolves.
 app.route('/api/officer/slicer-profiles', slicerProfiles)
+// What the club did, semester by semester.
+app.route('/api/officer/statistics', statisticsDesk)
 // The Google Calendars the events desk imports from.
 app.route('/api/officer/google-calendars', googleCalendar)
 // The print queue, which operators and project leads reach as well as officers.

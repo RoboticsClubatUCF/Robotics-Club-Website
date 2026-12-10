@@ -341,11 +341,13 @@ All officer-only (`requireOfficer`, which includes the dues check).
 | `POST /api/officer/front-page/partners` · `PATCH`/`DELETE /partners/:id` · `PATCH /partners/order` | Max six. `href` through `webUrl`. An empty list hides the section |
 | `POST` / `DELETE /api/officer/front-page/partners/:id/image` | Upload or replace the card image |
 | `PUT /api/officer/about` | The whole about page in one transaction; the timeline is replaced. The API's only unfiltered `deleteMany` |
-| `GET /api/officer/sponsors` | `{ sponsors, tiers, footnotes }`, including hidden sponsors and an entry for every tier |
-| `POST /api/officer/sponsors` · `PATCH`/`DELETE /sponsors/:id` | Names unique case-insensitively. The PATCH schema has no defaults. `active: false` hides; `DELETE` is for mistakes |
+| `GET /api/officer/sponsors` | `{ sponsors, tiers, footnotes, contributions }`, including hidden sponsors and an entry for every tier |
+| `POST /api/officer/sponsors` · `PATCH`/`DELETE /sponsors/:id` | Names unique case-insensitively. The PATCH schema has no defaults. `active: false` hides; `DELETE` is for mistakes, and is a 409 once a contribution is recorded |
 | `POST` / `DELETE /api/officer/sponsors/:id/logo` | Upload or replace the logo. A logo link goes through the PATCH |
 | `PUT` / `DELETE /api/officer/sponsors/tiers/:tier` | Upsert a tier's price sheet. An omitted `blurb` clears it. The row existing is the publication |
 | `PUT /api/officer/sponsors/sheet` | `{ footnotes }`; empty string clears |
+| `POST /api/officer/sponsors/contributions` · `DELETE /contributions/:id` | `{ sponsorId, amountCents, inKind, receivedOn: 'YYYY-MM-DD', note }`. No future dates. Corrected by deleting and recording again |
+| `GET /api/officer/statistics` | Every statistics tab's figures for the last nine semesters, oldest first. Money in cents |
 | `GET /api/officer/print-queue?status=&all=` · `PATCH /api/officer/print/:id` | Also print operators and project leads (`printQueue.ts`). Drafts never appear. `all=1` returns every status. Each row carries `can: { work, decline, override }`: operators work and stop other people's prints, leads decline their projects' waiting ones, and only officers decline anything else or send `overAllowance`. Settling deletes every file the request holds. On a sliced plate `DONE` charges `ceil(estimatedGrams)` unless `gramsUsed` is sent, and `printed` is refused; otherwise `gramsUsed` is required for a personal `DONE`. `overAllowance` to exceed the cap. Moving to `PRINTING` stamps `startedAt` |
 | `GET /api/officer/print/:id/slice-file` | The sliced plate's `.3mf`, for desktop OrcaSlicer. Officers and operators |
 | `GET /api/officer/print-operators` · `PUT`/`DELETE /print-operators/:userId` | Who besides officers runs the queue. Granting needs current dues and the slicer training, keeps the first grant on a repeat, and pushes the Print Crew role |
