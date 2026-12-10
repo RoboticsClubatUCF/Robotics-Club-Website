@@ -37,11 +37,11 @@ updates:
       interval: weekly
       day: monday
     ignore:
-      # Node 24 is pinned in CI and locally too; Orca's AppImage is built for 24.04.
+      # Node 24 is pinned in CI and locally too. Orca's AppImage is built for
+      # 24.04, and the interim releases between LTSes lose their apt mirror.
       - dependency-name: node
         update-types: [version-update:semver-major]
       - dependency-name: ubuntu
-        update-types: [version-update:semver-major]
 
   - package-ecosystem: docker-compose
     directory: /server
