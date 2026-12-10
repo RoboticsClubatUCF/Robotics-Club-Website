@@ -26,11 +26,6 @@ export function termName(term: ApiStatsTerm, current: boolean): string {
   return current ? `${termLabel(term)} so far` : termLabel(term)
 }
 
-/**
- * The index of the same semester a year earlier, or null when the table doesn't go back that
- * far. Three terms a year, summer included.
- */
-export const yearBefore = (index: number) => (index >= 3 ? index - 3 : null)
 
 /**
  * The rows a table shows, newest first: every semester from the first with anything in it, and

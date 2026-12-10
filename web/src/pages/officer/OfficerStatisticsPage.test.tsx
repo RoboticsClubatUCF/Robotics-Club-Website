@@ -237,12 +237,13 @@ describe('the statistics desk', () => {
     expect(screen.getByText(/board business/i)).toBeInTheDocument()
   })
 
-  it('shows this semester against the same one last year, and every semester newest first', async () => {
+  it('shows this semester with no comparison line, and every semester newest first', async () => {
     vi.stubGlobal('fetch', stubFetch({ '/officer/statistics': stats() }))
     renderPage('members')
 
     const figures = await screen.findByRole('region', { name: 'FALL 2026 SO FAR' })
-    expect(within(figures).getByText('Fall 2025: 105')).toBeVisible()
+    expect(within(figures).getByText('DUES PAID')).toBeVisible()
+    expect(within(figures).queryByText(/Fall 2025/)).toBeNull()
     expect(within(figures).getByText('27 in good standing today, of 689 accounts.')).toBeVisible()
 
     // Hidden tabs are out of the accessibility tree, so this is the one on screen.

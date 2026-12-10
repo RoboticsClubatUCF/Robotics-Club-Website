@@ -3,7 +3,7 @@ import { Link } from 'react-router'
 import type { ApiStatistics, ApiStatsTerm, ApiSurveyBreakdown } from '../../lib/api/api'
 import { longDate } from '../../lib/format/formats'
 import { termLabel } from '../../lib/dues/dues'
-import { count, dollars, hours, kept, orDash, share, termName, yearBefore } from '../../lib/statistics'
+import { count, dollars, hours, kept, orDash, share, termName } from '../../lib/statistics'
 import { InfoTip } from '../shared/InfoTip'
 import { LabWeek } from './LabWeek'
 import { ProjectHealth } from './ProjectHealth'
@@ -14,26 +14,14 @@ type Props = { stats: ApiStatistics }
 const link =
   'text-primary font-mono text-[11px] font-medium tracking-[0.12em] underline-offset-4 hover:underline focus-visible:outline-primary focus-visible:outline-2 focus-visible:outline-offset-2'
 
-/**
- * The headline figures' title, and the "a year earlier" line under each. A null figure from a
- * year earlier is unknown, not zero, so it gets no line at all.
- */
+/** The headline figures' title. */
 function current(stats: ApiStatistics) {
   const last = stats.terms.length - 1
-  const prior = yearBefore(last)
-  return {
-    last,
-    title: `${termLabel(stats.terms[last]!).toUpperCase()} SO FAR`,
-    before: <T, V>(rows: T[], pick: (row: T) => V | null, format: (value: V) => string) => {
-      if (prior === null) return null
-      const value = pick(rows[prior]!)
-      return value === null ? null : `${termLabel(stats.terms[prior]!)}: ${format(value)}`
-    },
-  }
+  return { last, title: `${termLabel(stats.terms[last]!).toUpperCase()} SO FAR` }
 }
 
 export function MembershipTab({ stats }: Props) {
-  const { last, title, before } = current(stats)
+  const { last, title } = current(stats)
   const rows = stats.members.terms
   const now = rows[last]!
   const active = stats.members.active
@@ -42,18 +30,16 @@ export function MembershipTab({ stats }: Props) {
     : ' Signing in is counted from the next time somebody visits.'
 
   const figures: Figure[] = [
-    { label: 'SIGNUPS', value: count(now.signups), before: before(rows, (r) => r.signups, count) },
+    { label: 'SIGNUPS', value: count(now.signups) },
     {
-      label: 'DUES PAID OR GRANTED',
+      label: 'DUES PAID',
       value: orDash(now.members, count),
-      before: before(rows, (r) => r.members, count),
     },
     { label: 'NEW', value: orDash(now.new, count) },
     { label: 'RETURNING', value: orDash(now.returning, count) },
     {
       label: 'ACTIVE',
       value: orDash(active.terms[last]!.active, count),
-      before: before(active.terms, (r) => r.active, count),
     },
   ]
 
@@ -115,7 +101,7 @@ export function MembershipTab({ stats }: Props) {
 }
 
 export function LabTab({ stats }: Props) {
-  const { last, title, before } = current(stats)
+  const { last, title } = current(stats)
   const rows = stats.lab.terms
   const now = rows[last]!
 
@@ -128,8 +114,8 @@ export function LabTab({ stats }: Props) {
   }
 
   const figures: Figure[] = [
-    { label: 'HOURS OPEN', value: orDash(now.hours, hours), before: before(rows, (r) => r.hours, hours) },
-    { label: 'DAYS OPEN', value: orDash(now.days, count), before: before(rows, (r) => r.days, count) },
+    { label: 'HOURS OPEN', value: orDash(now.hours, hours) },
+    { label: 'DAYS OPEN', value: orDash(now.days, count) },
     { label: 'OPENINGS', value: orDash(now.sessions, count) },
     { label: 'AVERAGE OPENING', value: orDash(now.averageHours, hours) },
   ]
@@ -162,14 +148,14 @@ export function LabTab({ stats }: Props) {
 }
 
 export function MoneyTab({ stats }: Props) {
-  const { last, title, before } = current(stats)
+  const { last, title } = current(stats)
   const rows = stats.money.terms
   const now = rows[last]!
   const all = stats.money.allTime
   const money = (cents: number | null) => orDash(cents, dollars)
 
   const figures: Figure[] = [
-    { label: 'TOTAL', value: money(now.total), before: before(rows, (r) => r.total, dollars) },
+    { label: 'TOTAL', value: money(now.total) },
     { label: 'DUES', value: money(now.dues) },
     { label: 'PRINT CREDIT', value: money(now.printCredit) },
     { label: 'SPONSORSHIP', value: money(now.sponsorCash) },
@@ -238,7 +224,7 @@ export function MoneyTab({ stats }: Props) {
 }
 
 export function PrintingTab({ stats }: Props) {
-  const { last, title, before } = current(stats)
+  const { last, title } = current(stats)
   const rows = stats.printing.terms
   const now = rows[last]!
   const grams = (g: number) => `${count(g)} g`
@@ -246,8 +232,8 @@ export function PrintingTab({ stats }: Props) {
   const rejectedShare = (r: (typeof rows)[number]) => share(r.rejected, r.done + r.rejected)
 
   const figures: Figure[] = [
-    { label: 'PRINTS DONE', value: count(now.done), before: before(rows, (r) => r.done, count) },
-    { label: 'FILAMENT', value: grams(now.grams), before: before(rows, (r) => r.grams, grams) },
+    { label: 'PRINTS DONE', value: count(now.done) },
+    { label: 'FILAMENT', value: grams(now.grams) },
     { label: 'MEMBERS PRINTING', value: count(now.members) },
     { label: 'TURNAROUND', value: orDash(now.medianTurnaroundHours, hours) },
     { label: 'REJECTED %', value: rejectedShare(now) },
@@ -283,13 +269,13 @@ export function PrintingTab({ stats }: Props) {
 }
 
 export function BorrowingTab({ stats }: Props) {
-  const { last, title, before } = current(stats)
+  const { last, title } = current(stats)
   const rows = stats.equipment.terms
   const now = rows[last]!
   const overdue = stats.equipment.overdueNow
 
   const figures: Figure[] = [
-    { label: 'CHECKED OUT', value: count(now.checkedOut), before: before(rows, (r) => r.checkedOut, count) },
+    { label: 'CHECKED OUT', value: count(now.checkedOut) },
     { label: 'BORROWERS', value: count(now.borrowers) },
     { label: 'RETURNED', value: count(now.returned) },
     { label: 'RETURNED LATE', value: count(now.returnedLate) },
@@ -339,12 +325,12 @@ export function BorrowingTab({ stats }: Props) {
 }
 
 export function ActivityTab({ stats }: Props) {
-  const { last, title, before } = current(stats)
+  const { last, title } = current(stats)
   const rows = stats.activity.terms
   const now = rows[last]!
 
   const figures: Figure[] = [
-    { label: 'PROJECTS', value: count(now.projects), before: before(rows, (r) => r.projects, count) },
+    { label: 'PROJECTS', value: count(now.projects) },
     { label: 'PROJECT MEMBERS', value: count(now.projectSeats) },
     { label: 'CLUB EVENTS', value: count(now.clubEvents) },
     { label: 'CONTACT MESSAGES', value: count(now.contactMessages) },

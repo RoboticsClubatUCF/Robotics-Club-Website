@@ -16,8 +16,6 @@ export const sectionLabel =
 export interface Figure {
   label: string
   value: string
-  /** The same figure a year earlier, already worded ("Fall 2025: 105"), or null if unknown. */
-  before?: string | null
 }
 
 /** The current semester's headline figures. */
@@ -51,9 +49,6 @@ export function Figures({
             <dd className="mt-2 text-[1.6rem] leading-none font-bold tabular-nums">
               {figure.value}
             </dd>
-            {figure.before && (
-              <dd className="text-faint mt-2 text-[12px] tabular-nums">{figure.before}</dd>
-            )}
           </div>
         ))}
       </dl>
