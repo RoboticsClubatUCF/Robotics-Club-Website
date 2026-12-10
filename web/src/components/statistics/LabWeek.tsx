@@ -18,7 +18,7 @@ const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Satu
 
 // One gold, stronger for more often. Text never sits on it; the number is in the cell's title
 // and its screen-reader text.
-const SHADES = ['bg-base-200', 'bg-primary/15', 'bg-primary/35', 'bg-primary/60', 'bg-primary']
+const SHADES = ['bg-base-200', 'bg-primary/30', 'bg-primary/50', 'bg-primary/75', 'bg-primary']
 
 /**
  * When the lab is open: each hour of the campus week, shaded by how many of the range's weeks the

@@ -55,6 +55,9 @@ export function OfficerStatisticsPage({ part }: { part: Part }) {
 function Statistics({ part }: { part: Part }) {
   // Bumped by TRY AGAIN, which remounts the read.
   const [attempt, setAttempt] = useState(0)
+  // FILAMENT loads every finished print, so it waits until it's first opened, then stays.
+  const [filamentOpened, setFilamentOpened] = useState(part === 'filament')
+  if (part === 'filament' && !filamentOpened) setFilamentOpened(true)
 
   return (
     <>
@@ -68,9 +71,11 @@ function Statistics({ part }: { part: Part }) {
           setAttempt((n) => n + 1)
         }}
       />
-      <SubPage shown={part === 'filament'}>
-        <FilamentUsage />
-      </SubPage>
+      {filamentOpened && (
+        <SubPage shown={part === 'filament'}>
+          <FilamentUsage />
+        </SubPage>
+      )}
     </>
   )
 }

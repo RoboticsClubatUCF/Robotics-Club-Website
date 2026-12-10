@@ -251,21 +251,28 @@ async function active(windows: Window[], cov: Coverage) {
   const sameTerm = (w: Window, t: { termYear: number; termSeason: Season }) =>
     t.termYear === w.year && t.termSeason === w.season
 
+  // Members only, so active and idle add up to the semester's members. A semester is known for
+  // sign-ins only if the log began before it did: the one it began in would count early visitors
+  // as idle.
   const terms = windows.map((w, i) => {
-    const printed = new Set(prints.filter((p) => bucket([w], p.submittedAt) === 0).map((p) => p.userId))
-    const borrowed = new Set(loans.filter((l) => bucket([w], l.checkedOutAt) === 0).map((l) => l.userId))
-    const onProject = new Set(seats.filter((s) => sameTerm(w, s.project)).map((s) => s.userId))
-    const known = !before(w, visitsSince)
-    const signedIn = known ? new Set(visits.filter((v) => sameTerm(w, v)).map((v) => v.userId)) : null
-    const all = signedIn ? new Set([...signedIn, ...printed, ...borrowed, ...onProject]) : null
     const memberSet = cov.members[i]
+    if (!memberSet) {
+      return { signedIn: null, printed: null, borrowed: null, onProject: null, active: null, idle: null }
+    }
+    const of = (ids: string[]) => new Set(ids.filter((id) => memberSet.has(id)))
+    const printed = of(prints.filter((p) => bucket([w], p.submittedAt) === 0).map((p) => p.userId))
+    const borrowed = of(loans.filter((l) => bucket([w], l.checkedOutAt) === 0).map((l) => l.userId))
+    const onProject = of(seats.filter((s) => sameTerm(w, s.project)).map((s) => s.userId))
+    const known = visitsSince !== null && visitsSince <= w.from
+    const signedIn = known ? of(visits.filter((v) => sameTerm(w, v)).map((v) => v.userId)) : null
+    const all = signedIn ? new Set([...signedIn, ...printed, ...borrowed, ...onProject]) : null
     return {
       signedIn: signedIn?.size ?? null,
       printed: printed.size,
       borrowed: borrowed.size,
       onProject: onProject.size,
       active: all?.size ?? null,
-      idle: all && memberSet ? memberSet.size - overlap(memberSet, all) : null,
+      idle: all ? memberSet.size - all.size : null,
     }
   })
 

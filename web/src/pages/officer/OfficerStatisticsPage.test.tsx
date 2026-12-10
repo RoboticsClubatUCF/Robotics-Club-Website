@@ -332,10 +332,6 @@ describe('the new figures', () => {
     expect(within(latest).getByText('Came off the bed.')).toBeVisible()
     expect(within(latest).getByText(/STOPPED/)).toBeVisible()
     expect(within(latest).getByText('No reason given.')).toBeVisible()
-    expect(screen.getByRole('link', { name: /filament by day/i })).toHaveAttribute(
-      'href',
-      '/dashboard/officer/statistics/filament',
-    )
   })
 
   it("flags this semester's projects that need a look, first", async () => {
@@ -358,10 +354,10 @@ describe('the new figures', () => {
 
     const question = await screen.findByRole('region', { name: 'What are you studying?' })
     expect(within(question).getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
-      'Answer', 'Spring 2026', 'Fall 2026 so far', 'Everyone',
+      'Answer', 'Everyone', 'Fall 2026 so far', 'Spring 2026',
     ])
     const mech = within(question).getByRole('rowheader', { name: 'Mechanical engineering' }).closest('tr')!
-    expect(within(mech).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['50%', '75%', '60%'])
+    expect(within(mech).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['60%', '75%', '50%'])
     expect(screen.getByRole('link', { name: /every answer/i })).toHaveAttribute('href', '/dashboard/officer/survey')
   })
 

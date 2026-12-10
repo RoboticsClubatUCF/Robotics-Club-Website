@@ -1493,14 +1493,17 @@ export type ApiStatistics = {
       newKeptNext: number | null
     }[]
     active: {
-      /** The first recorded sign-in; before it, `signedIn`, `active` and `idle` are null. */
+      /**
+       * The first recorded sign-in. Members only; a semester without dues is all null, and one
+       * that began before this has null `signedIn`, `active` and `idle`.
+       */
       since: string | null
       terms: {
         signedIn: number | null
-        printed: number
-        borrowed: number
-        onProject: number
-        /** Anyone who did any of the four. */
+        printed: number | null
+        borrowed: number | null
+        onProject: number | null
+        /** Members who did any of the four. */
         active: number | null
         /** Members (paid or granted) who did none of them. */
         idle: number | null

@@ -276,10 +276,26 @@ describe('the new figures', () => {
     return { termYear: w.year, termSeason: w.season }
   }
 
-  it('counts a sign-in once per semester, and a print, towards active members', async () => {
+  it('counts a member signing in once per semester, and a print, towards active members', async () => {
     const now = new Date()
-    // Someone else's visit first, so the sign-in log is known before the count is taken.
-    await noteVisit(memberId, new Date(now.getTime() - 120_000))
+    const current = await term(now)
+    // A visit from long ago, so the log began before this semester and its sign-ins are known.
+    await prisma.termVisit.create({
+      data: { userId: memberId, termYear: 2000, termSeason: 'FALL', firstAt: new Date(2000, 8, 1) },
+    })
+    // Active counts members only: the officer pays for this semester.
+    await prisma.duesPayment.create({
+      data: {
+        userId: officerId,
+        plan: 'SEMESTER',
+        amountCents: 2000,
+        status: 'SUCCEEDED',
+        stripePaymentIntentId: `${PREFIX}${officerId}`,
+        paidAt: new Date(now.getTime() - 300_000),
+        coversThrough: PAID_THROUGH,
+        ...current,
+      },
+    })
     const before = await statistics(now)
     const was = before.members.active.terms.at(-1)!
 
@@ -298,10 +314,13 @@ describe('the new figures', () => {
     })
 
     const is = (await statistics(now)).members.active.terms.at(-1)!
+    // Summer has no dues, so no members to count.
+    if (current.termSeason === 'SUMMER') return expect(is.active).toBeNull()
     expect(is.signedIn! - was.signedIn!).toBe(1)
-    expect(is.printed - was.printed).toBe(1)
+    expect(is.printed! - was.printed!).toBe(1)
     // The same person both times, so one more active member, not two.
     expect(is.active! - was.active!).toBe(1)
+    expect(is.idle! - was.idle!).toBe(-1)
   })
 
   it('records a visit from GET /api/auth/me', async () => {

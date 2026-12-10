@@ -118,6 +118,8 @@ export function busiest(week: ApiLabWeek, top = 3) {
 
 /** What looks wrong with a project this semester, worded for its row. */
 export function projectFlags(project: ApiProjectHealth): string[] {
+  // A finished or shelved project isn't expected to be doing anything.
+  if (project.status === 'COMPLETED' || project.status === 'ARCHIVED') return []
   const flags: string[] = []
   if (project.leads === 0) flags.push('No lead')
   if (project.members <= project.leads) flags.push('No members')

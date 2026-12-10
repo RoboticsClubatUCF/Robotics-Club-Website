@@ -1,7 +1,7 @@
 import { useId } from 'react'
 import { Link } from 'react-router'
 import type { ApiStatistics, ApiStatsTerm, ApiSurveyBreakdown } from '../../lib/api/api'
-import { longDate, shortDate } from '../../lib/format/formats'
+import { longDate } from '../../lib/format/formats'
 import { termLabel } from '../../lib/dues/dues'
 import { count, dollars, hours, kept, orDash, share, termName, yearBefore } from '../../lib/statistics'
 import { InfoTip } from '../shared/InfoTip'
@@ -82,17 +82,17 @@ export function MembershipTab({ stats }: Props) {
       <TermTable
         caption="ACTIVE MEMBERS"
         helpLabel="About active members"
-        help={`Active is anyone who signed in, sent a print, borrowed something or was on one of the semester's projects. Idle is members with dues who did none of them.${activeSince}`}
+        help={`Members with dues who signed in, sent a print, borrowed something or were on one of the semester's projects; idle did none of them. The semester signing in began counting in is a dash.${activeSince}`}
         terms={stats.terms}
         rows={active.terms}
-        empty={(r) => !r.signedIn && r.printed === 0 && r.borrowed === 0 && r.onProject === 0}
+        empty={(r) => !r.signedIn && !r.printed && !r.borrowed && !r.onProject}
         columns={[
           { label: 'Active', value: (r) => orDash(r.active, count) },
           { label: 'Signed in', value: (r) => orDash(r.signedIn, count) },
-          { label: 'Printed', value: (r) => count(r.printed) },
-          { label: 'Borrowed', value: (r) => count(r.borrowed) },
-          { label: 'On a project', value: (r) => count(r.onProject) },
-          { label: 'Members idle', value: (r) => orDash(r.idle, count) },
+          { label: 'Printed', value: (r) => orDash(r.printed, count) },
+          { label: 'Borrowed', value: (r) => orDash(r.borrowed, count) },
+          { label: 'On a project', value: (r) => orDash(r.onProject, count) },
+          { label: 'Idle', value: (r) => orDash(r.idle, count) },
         ]}
       />
       <TermTable
@@ -249,8 +249,8 @@ export function PrintingTab({ stats }: Props) {
     { label: 'PRINTS DONE', value: count(now.done), before: before(rows, (r) => r.done, count) },
     { label: 'FILAMENT', value: grams(now.grams), before: before(rows, (r) => r.grams, grams) },
     { label: 'MEMBERS PRINTING', value: count(now.members) },
-    { label: 'MEDIAN TURNAROUND', value: orDash(now.medianTurnaroundHours, hours) },
-    { label: 'REJECTED', value: rejectedShare(now) },
+    { label: 'TURNAROUND', value: orDash(now.medianTurnaroundHours, hours) },
+    { label: 'REJECTED %', value: rejectedShare(now) },
     { label: 'NEWLY TRAINED', value: count(now.trained) },
   ]
 
@@ -278,9 +278,6 @@ export function PrintingTab({ stats }: Props) {
         ]}
       />
       <RecentRejections rejections={stats.printing.recentRejections} />
-      <Link to="/dashboard/officer/statistics/filament" className={link}>
-        FILAMENT BY DAY, PROJECT AND MATERIAL →
-      </Link>
     </>
   )
 }
@@ -393,7 +390,7 @@ function RecentRejections({ rejections }: { rejections: ApiStatistics['printing'
               <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <span className="font-medium wrap-anywhere">{r.fileName}</span>
                 <span className="text-faint font-mono text-[10px] tracking-[0.12em]">
-                  {r.stopped ? 'STOPPED' : 'DECLINED'} · {shortDate(r.settledAt).toUpperCase()}
+                  {r.stopped ? 'STOPPED' : 'REJECTED'} · {longDate(r.settledAt).toUpperCase()}
                   {r.project ? ` · ${r.project.toUpperCase()}` : ''}
                 </span>
               </p>
@@ -420,16 +417,16 @@ export function SurveyTab({ stats }: Props) {
 
   return (
     <>
-      <p className="text-dim mb-6 max-w-[44rem] text-[13px] leading-[1.6] text-pretty">
-        Each semester&rsquo;s members, by what they answer today.{' '}
+      <div className="mb-6 flex items-center gap-1.5">
         <Link to="/dashboard/officer/survey" className={link}>
           EVERY ANSWER →
         </Link>
-      </p>
+        <InfoTip label="About the survey breakdown">
+          Each semester&rsquo;s members, by what they answer today. Newest first.
+        </InfoTip>
+      </div>
       {questions.length === 0 ? (
-        <p className="border-rule bg-base-200 text-dim border p-5 text-[13px]">
-          No choice questions on the survey.
-        </p>
+        <p className="text-dim text-[13px]">No choice questions on the survey.</p>
       ) : (
         questions.map((question) => (
           <SurveyQuestion key={question.id} question={question} columns={columns} />
@@ -447,7 +444,17 @@ function SurveyQuestion({
   columns: { term: ApiStatsTerm; current: boolean }[]
 }) {
   const id = useId()
-  const all = [...question.terms, question.everyone]
+  // Everyone, then newest first, so a phone shows the useful columns without scrolling.
+  const shown = [
+    { key: 'everyone', head: 'Everyone', column: question.everyone },
+    ...columns
+      .map(({ term, current }, i) => ({
+        key: `${term.year}-${term.season}`,
+        head: termName(term, current),
+        column: question.terms[i]!,
+      }))
+      .reverse(),
+  ]
   const pinned = 'bg-base-100 sticky left-0 z-[1]'
 
   return (
@@ -470,14 +477,11 @@ function SurveyQuestion({
                 <th scope="col" className={pinned}>
                   Answer
                 </th>
-                {columns.map(({ term, current }) => (
-                  <th key={`${term.year}-${term.season}`} scope="col" className="text-right whitespace-nowrap">
-                    {termName(term, current)}
+                {shown.map(({ key, head }) => (
+                  <th key={key} scope="col" className="text-right whitespace-nowrap">
+                    {head}
                   </th>
                 ))}
-                <th scope="col" className="text-right">
-                  Everyone
-                </th>
               </tr>
             </thead>
             <tbody>
@@ -486,8 +490,8 @@ function SurveyQuestion({
                   <th scope="row" className={`${pinned} max-w-[16rem] font-medium wrap-break-word`}>
                     {option.label}
                   </th>
-                  {all.map((column, c) => (
-                    <td key={c} className="text-right whitespace-nowrap tabular-nums">
+                  {shown.map(({ key, column }) => (
+                    <td key={key} className="text-right whitespace-nowrap tabular-nums">
                       {share(column.counts[n]!, column.answered)}
                     </td>
                   ))}
@@ -497,8 +501,8 @@ function SurveyQuestion({
                 <th scope="row" className={`${pinned} font-normal`}>
                   Answered
                 </th>
-                {all.map((column, c) => (
-                  <td key={c} className="text-right tabular-nums">
+                {shown.map(({ key, column }) => (
+                  <td key={key} className="text-right tabular-nums">
                     {count(column.answered)}
                   </td>
                 ))}
