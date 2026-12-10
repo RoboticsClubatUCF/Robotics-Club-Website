@@ -36,7 +36,7 @@
     "obscenity": "^0.4.6",
     "occt-import-js": "^0.0.23",
     "postmark": "^5.1.0",
-    "stripe": "^22.4.0",
+    "stripe": "^23.2.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

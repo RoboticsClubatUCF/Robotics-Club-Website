@@ -21,7 +21,7 @@ export const stripe = env.STRIPE_SECRET_KEY
       // not a choice — but it is the version every object below is shaped by, and an upgrade that
       // silently changes it is exactly the kind of thing to find out about from a webhook handler
       // in production. Bumping the package and this line together is the point.
-      apiVersion: '2026-07-29.dahlia',
+      apiVersion: '2026-11-18.endive',
       // Card networks are unreliable in a way that is usually worth one more
       // attempt; the SDK only retries what is safe to retry.
       maxNetworkRetries: 2,
