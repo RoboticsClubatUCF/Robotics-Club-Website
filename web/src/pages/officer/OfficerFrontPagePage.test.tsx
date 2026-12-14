@@ -485,6 +485,11 @@ describe('OfficerFrontPagePage', () => {
     })
     expect(screen.queryByText('Delete this photo?')).toBeNull()
 
+    // The upload is photo 1 once the linked one is off the list.
+    await waitFor(() => {
+      expect(screen.queryByLabelText('Caption for photo 2')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Remove photo 1' })).toBeEnabled()
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Remove photo 1' }))
     expect(screen.getByText('Delete this photo?')).toBeInTheDocument()
     // Still one: the dialog is up and nothing has been sent yet.

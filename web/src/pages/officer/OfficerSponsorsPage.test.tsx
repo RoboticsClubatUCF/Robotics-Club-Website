@@ -294,6 +294,12 @@ describe('OfficerSponsorsPage', () => {
     })
     expect(bodyOf(callsOf(stub, 'PATCH')[0][1])).toEqual({ active: false })
 
+    // Disabled until the hide is saved.
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Delete Northgate Manufacturing' }),
+      ).toBeEnabled()
+    })
     fireEvent.click(
       screen.getByRole('button', { name: 'Delete Northgate Manufacturing' }),
     )

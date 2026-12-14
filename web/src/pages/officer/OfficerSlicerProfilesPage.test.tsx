@@ -140,6 +140,15 @@ const renderPage = (dashboard = context()) =>
     </MemoryRouter>,
   )
 
+/** The button is drawn while the desk loads, disabled, and a click on it then does nothing. */
+const openExport = async () => {
+  const add = screen.getByRole('button', { name: /add from an export/i })
+  await waitFor(() => {
+    expect(add).toBeEnabled()
+  })
+  fireEvent.click(add)
+}
+
 afterEach(() => {
   vi.unstubAllGlobals()
 })
@@ -299,7 +308,7 @@ describe('OfficerSlicerProfilesPage', () => {
       }),
     )
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: /add from an export/i }))
+    await openExport()
     const dialog = within(screen.getByRole('dialog'))
     fireEvent.change(dialog.getByLabelText('FILE'), { target: { files: [new File(['{}'], 'Silk.json')] } })
     expect(await dialog.findByRole('checkbox', { name: /Silk PLA/ })).toBeChecked()
@@ -391,7 +400,7 @@ describe('OfficerSlicerProfilesPage', () => {
     const stub = stubFetch({ '/officer/slicer-profiles/inspect': contents, '/officer/slicer-profiles': desk() })
     vi.stubGlobal('fetch', stub)
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: /add from an export/i }))
+    await openExport()
     const dialog = within(screen.getByRole('dialog'))
     fireEvent.change(dialog.getByLabelText('FILE'), {
       target: { files: [new File(['PK'], 'MK4.orca_printer')] },
@@ -431,7 +440,7 @@ describe('OfficerSlicerProfilesPage', () => {
     }
     vi.stubGlobal('fetch', stubFetch({ '/officer/slicer-profiles/inspect': contents, '/officer/slicer-profiles': desk() }))
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: /add from an export/i }))
+    await openExport()
     const dialog = within(screen.getByRole('dialog'))
     fireEvent.change(dialog.getByLabelText('FILE'), { target: { files: [new File(['{}'], 'Silk.json')] } })
     expect(await dialog.findByRole('combobox', { name: 'FOR WHICH PRINTER' })).toBeInTheDocument()
@@ -457,7 +466,7 @@ describe('OfficerSlicerProfilesPage', () => {
       }),
     )
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: /add from an export/i }))
+    await openExport()
     const dialog = within(screen.getByRole('dialog'))
     fireEvent.change(dialog.getByLabelText('FILE'), { target: { files: [new File(['{}'], 'Silk.json')] } })
     expect(await dialog.findByRole('checkbox', { name: /Silk PLA/ })).toBeChecked()
@@ -485,7 +494,7 @@ describe('OfficerSlicerProfilesPage', () => {
     }
     vi.stubGlobal('fetch', stubFetch({ '/officer/slicer-profiles/inspect': contents, '/officer/slicer-profiles': desk() }))
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: /add from an export/i }))
+    await openExport()
     const dialog = within(screen.getByRole('dialog'))
     fireEvent.change(dialog.getByLabelText('FILE'), { target: { files: [new File(['{}'], 'Fine.json')] } })
     expect(await dialog.findByRole('combobox', { name: 'FOR WHICH PRINTER' })).toBeInTheDocument()

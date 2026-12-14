@@ -1203,7 +1203,9 @@ describe('a project lead', () => {
 
     renderPage(lead())
 
-    expect(await screen.findByText('Prints for your projects.')).toBeInTheDocument()
+    // The heading is up before the queue has loaded, so wait for the row.
+    expect(await screen.findByRole('button', { name: /^decline$/i })).toBeInTheDocument()
+    expect(screen.getByText('Prints for your projects.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /start printing/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /mark done/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /download/i })).not.toBeInTheDocument()

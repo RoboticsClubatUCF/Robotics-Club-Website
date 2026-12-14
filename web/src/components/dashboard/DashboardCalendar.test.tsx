@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DashboardCalendar } from './DashboardCalendar'
 import type { ApiMeEvent, ApiMeetingSeries } from '../../lib/api/api'
@@ -138,7 +138,10 @@ describe('DashboardCalendar', () => {
     render(<DashboardCalendar />)
     await screen.findByRole('heading', { name: 'August 2026' })
 
-    expect(cellHas(21, 'Kickoff')).toBe(true)
+    // The month is named before its events have loaded.
+    await waitFor(() => {
+      expect(cellHas(21, 'Kickoff')).toBe(true)
+    })
     expect(cellHas(20, 'Rover meeting')).toBe(true)
     expect(cellHas(25, 'Rover meeting')).toBe(true)
   })
@@ -162,7 +165,9 @@ describe('DashboardCalendar', () => {
     render(<DashboardCalendar />)
     await screen.findByRole('heading', { name: 'August 2026' })
 
-    expect(cellHas(25, 'Cancelled: Rover meeting')).toBe(true)
+    await waitFor(() => {
+      expect(cellHas(25, 'Cancelled: Rover meeting')).toBe(true)
+    })
 
     const rows = await screen.findAllByRole('article')
     const cancelled = rows.find((row) => within(row).queryByText('CANCELLED'))!
