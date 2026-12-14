@@ -875,7 +875,10 @@ describe('the optional chapters', () => {
     keep({ done: [], at: 'adhesion', chapters: [...REQUIRED_CHAPTERS] })
     await renderPage(context(true), '/dashboard/profile/training?chapter=finish')
     expect(heading()).toBe('You’re ready')
-    expect(screen.getByRole('heading', { name: '/ MORE SETTINGS' })).toHaveFocus()
+    // An effect moves it, which can run after the page has already appeared.
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: '/ MORE SETTINGS' })).toHaveFocus()
+    })
   })
 
   it('open on the chapter a locked setting in the slicer links to', async () => {

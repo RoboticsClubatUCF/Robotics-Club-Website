@@ -353,11 +353,11 @@ describe('PastOfficersPage', () => {
         const call = fetch.mock.calls.find(([input]) => urlOf(input).endsWith('/terms'))
         expect(bodyOf(call?.[1])).toEqual({ from: '2023–2024', to: 'Fall 2023' })
       })
-      expect(await screen.findByText('Grace Okonkwo')).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'FALL 2023' })).toHaveAttribute(
+      expect(await screen.findByRole('button', { name: 'FALL 2023' })).toHaveAttribute(
         'aria-pressed',
         'true',
       )
+      expect(screen.getByText('Grace Okonkwo')).toBeInTheDocument()
       await waitFor(() => {
         expect(document.activeElement).toBe(
           screen.getByRole('button', { name: 'Rename Fall 2023' }),

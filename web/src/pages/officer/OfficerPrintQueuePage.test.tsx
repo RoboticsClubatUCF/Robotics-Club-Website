@@ -718,6 +718,16 @@ describe('when the server says no', () => {
 
   const problem = () => screen.getByRole('alertdialog')
 
+  // The dialog's effect takes focus and starts listening for Escape, and it can run after the
+  // dialog has already appeared.
+  const problemReady = async () => {
+    const ok = within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'OK' })
+    await waitFor(() => {
+      expect(ok).toHaveFocus()
+    })
+    return ok
+  }
+
   it.each([
     ['MARK DONE', printing(), /mark done/i, /mark done/i, /couldn't mark bracket\.stl as done/i],
     ['DECLINE', item(), /^decline$/i, /^decline$/i, /couldn't decline bracket\.stl/i],
@@ -771,9 +781,7 @@ describe('when the server says no', () => {
     const start = screen.getByRole('button', { name: /start printing/i })
     fireEvent.click(start)
 
-    await screen.findByRole('alertdialog')
-    const ok = within(problem()).getByRole('button', { name: 'OK' })
-    expect(ok).toHaveFocus()
+    const ok = await problemReady()
 
     // The row's buttons are disabled while the request is out.
     await waitFor(() => {
@@ -844,7 +852,7 @@ describe('when the server says no', () => {
     await screen.findByText('bracket.stl')
 
     press(/start printing/i)
-    await screen.findByRole('alertdialog')
+    await problemReady()
     fireEvent.keyDown(document, { key: 'Escape' })
 
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
@@ -1195,7 +1203,9 @@ describe('a project lead', () => {
 
     renderPage(lead())
 
-    expect(await screen.findByText('Prints for your projects.')).toBeInTheDocument()
+    // The heading is up before the queue has loaded, so wait for the row.
+    expect(await screen.findByRole('button', { name: /^decline$/i })).toBeInTheDocument()
+    expect(screen.getByText('Prints for your projects.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /start printing/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /mark done/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /download/i })).not.toBeInTheDocument()
