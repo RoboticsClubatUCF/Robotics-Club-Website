@@ -200,7 +200,10 @@ describe('taking it back', () => {
     })
     expect(screen.getByText(/no longer runs the print queue/i)).toBeInTheDocument()
     // The button pressed is gone, so focus lands on the list rather than the page.
-    expect(screen.getByText('OPERATORS', { selector: 'p' })).toHaveFocus()
+    // An effect moves it, which can run after the row has already left the list.
+    await waitFor(() => {
+      expect(screen.getByText('OPERATORS', { selector: 'p' })).toHaveFocus()
+    })
   })
 })
 
