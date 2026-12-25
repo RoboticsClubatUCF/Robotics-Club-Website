@@ -578,6 +578,12 @@ describe('practice', () => {
   })
 
   it('adds a second part without modifiers and completes the placing task', async () => {
+    // OBJECTS only stays open as a drawer on a narrow screen; jsdom's window is 1024px wide.
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
     startAt('try-placing')
     await renderPage()
     await screen.findByText(/2 on the plate/)
