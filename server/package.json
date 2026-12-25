@@ -25,28 +25,28 @@
     "lint": "oxlint"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.11",
+    "@hono/node-server": "^2.1.13",
     "@hono/zod-validator": "^0.9.1",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "bcryptjs": "^3.0.3",
     "fflate": "^0.8.4",
-    "hono": "^5.0.1",
+    "hono": "^5.0.3",
     "ical.js": "^2.2.1",
     "obscenity": "^0.4.6",
     "occt-import-js": "^0.0.23",
     "postmark": "^5.1.1",
-    "stripe": "^23.3.0",
+    "stripe": "^23.4.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "dotenv": "^18.0.10",
-    "oxlint": "^1.97.0",
-    "prettier": "^3.10.2",
+    "oxlint": "^1.98.0",
+    "prettier": "^3.10.3",
     "prisma": "^7.10.1",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   },
   "overrides": {
