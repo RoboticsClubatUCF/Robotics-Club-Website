@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ProjectPage } from './ProjectPage'
 import type { ApiProjectDetail, ApiUser, UserRole } from '../../lib/api/api'
@@ -12,9 +12,7 @@ const project = (over: Partial<ApiProjectDetail> = {}): ApiProjectDetail => ({
   title: 'Project S.T.O.R.M.',
   summary: 'Research, design, build and test a Mars rover.',
   description: null,
-  season: 'June 2026',
-  termYear: 2035,
-  termSeason: 'FALL',
+  semesters: [{ termYear: 2035, termSeason: 'FALL' }],
   competition: 'UNIVERSITY ROVER CHALLENGE',
   status: 'IN_PROGRESS',
   coverUrl: null,
@@ -25,13 +23,13 @@ const project = (over: Partial<ApiProjectDetail> = {}): ApiProjectDetail => ({
   galleryHeading: null,
   resourcesHeading: null,
   teamHeading: null,
-  featured: true,
   startedAt: null,
   completedAt: null,
   members: [],
   images: [],
   links: [],
   documents: [],
+  history: [],
   ...over,
 })
 
@@ -118,6 +116,61 @@ describe('ProjectPage', () => {
     expect(asked.filter((url) => url.includes('/dues/status'))).toHaveLength(0)
     expect(asked.filter((url) => url.includes('/me/projects'))).toHaveLength(0)
     expect(asked).toHaveLength(2)
+  })
+
+  it('moves an old address to the one the project has now', async () => {
+    vi.stubGlobal(
+      'fetch',
+      stubRoutes({
+        '/auth/me': { user: null },
+        '/projects/project-storm': project(),
+        '/projects/storm-fall-2024': project(),
+      }),
+    )
+    const At = () => <p>{useLocation().pathname}</p>
+
+    render(
+      <SessionProvider>
+        <MemoryRouter initialEntries={['/projects/storm-fall-2024']}>
+          <At />
+          <Routes>
+            <Route path="/projects/:slug" element={<ProjectPage />} />
+          </Routes>
+        </MemoryRouter>
+      </SessionProvider>,
+    )
+
+    expect(await screen.findByText('Project S.T.O.R.M.')).toBeInTheDocument()
+    expect(screen.getByText('/projects/project-storm')).toBeInTheDocument()
+  })
+
+  /** Hidden is a 404 to the public, so somebody signed in asks again as themselves. */
+  describe('a hidden project', () => {
+    const hidden = (signedIn: boolean) => {
+      const fetch = vi.fn((input: string | URL | Request, _init?: RequestInit) => {
+        const url = urlOf(input)
+        if (url.includes('/auth/me')) return json({ user: signedIn ? user('MEMBER') : null })
+        if (url.includes('/me/projects/project-storm')) return json(project())
+        if (url.includes('/me/projects')) return json([])
+        if (url.includes('/dues/status')) return json({ membership: { hasAccess: true } })
+        return Promise.resolve(new Response('{"error":"No such project"}', { status: 404 }))
+      })
+      vi.stubGlobal('fetch', fetch)
+      return fetch
+    }
+
+    it('opens for its crew', async () => {
+      hidden(true)
+      renderPage()
+      expect(await screen.findByText('Project S.T.O.R.M.')).toBeInTheDocument()
+    })
+
+    it('isn’t there for anybody else', async () => {
+      const fetch = hidden(false)
+      renderPage()
+      expect(await screen.findByText('There is no project here.')).toBeInTheDocument()
+      expect(fetch.mock.calls.some(([input]) => urlOf(input).includes('/me/projects'))).toBe(false)
+    })
   })
 
   it('offers no edit button to a signed-in plain member', async () => {

@@ -274,7 +274,6 @@ function ProseAndLinks({
 }) {
   const id = useId()
 
-  const [season, setSeason] = useState(project.season ?? '')
   const [competition, setCompetition] = useState(project.competition ?? '')
   const [description, setDescription] = useState(project.description ?? '')
   const [links, setLinks] = useState<DraftLink[]>(
@@ -287,7 +286,6 @@ function ProseAndLinks({
    * two agree by construction, and there is no second copy to keep in step.
    */
   const dirty =
-    season !== (project.season ?? '') ||
     competition !== (project.competition ?? '') ||
     description !== (project.description ?? '') ||
     links.length !== project.links.length ||
@@ -301,15 +299,13 @@ function ProseAndLinks({
     dirty,
     save: async () => {
       // Blank fields clear the column rather than storing an empty string —
-      // `season === ''` and `season === null` would otherwise both exist and
+      // `competition === ''` and `competition === null` would otherwise both exist and
       // render identically, which is a difference nobody can see and every
       // query has to handle.
       const patched = await patchJson<{
-        season: string | null
         competition: string | null
         description: string | null
       }>(`/projects/${project.id}`, {
-        season: season.trim() || null,
         competition: competition.trim() || null,
         description: description.trim() || null,
       })
@@ -322,7 +318,6 @@ function ProseAndLinks({
       setLinks(savedLinks.map((link) => ({ ...link })))
 
       return {
-        season: patched.season,
         competition: patched.competition,
         description: patched.description,
         links: savedLinks,
@@ -342,51 +337,29 @@ function ProseAndLinks({
             cover, and the three belong together on the form for the same reason
             they belong together on the card. */}
 
-        {/* Set when the project is created and never editable afterwards until
-            now, which meant a season rolling over was a job for Prisma Studio.
-            They print in the mono line under the title on the public page. */}
-        <div className="grid gap-4 wide:grid-cols-2">
-          <div>
-            <label className={labelClass} htmlFor={`${id}-season`}>
-              SEASON
-            </label>
-            <input
-              id={`${id}-season`}
-              type="text"
-              value={season}
-              maxLength={40}
-              placeholder="2026-2027"
-              disabled={busy}
-              onChange={(event) => {
-                setSeason(event.target.value)
-              }}
-              className={fieldClass}
-            />
-          </div>
-          <div>
-            <label className={labelClass} htmlFor={`${id}-competition`}>
-              COMPETITION
-            </label>
-            <input
-              id={`${id}-competition`}
-              type="text"
-              value={competition}
-              maxLength={160}
-              placeholder="UNIVERSITY ROVER CHALLENGE"
-              disabled={busy}
-              onChange={(event) => {
-                setCompetition(event.target.value)
-              }}
-              className={fieldClass}
-            />
-            {/* Said out loud because the placeholder reads as an example to follow rather than as
-                one option, and plenty of what the club builds isn't entered into anything. The
-                column is nullable and both this page and the projects list drop the segment when
-                it's empty, so a blank box is a finished answer rather than a gap. */}
-            <p className="text-faint mt-1.5 text-[11px] leading-[1.5]">
-              Optional.
-            </p>
-          </div>
+        <div>
+          <label className={labelClass} htmlFor={`${id}-competition`}>
+            COMPETITION
+          </label>
+          <input
+            id={`${id}-competition`}
+            type="text"
+            value={competition}
+            maxLength={160}
+            placeholder="UNIVERSITY ROVER CHALLENGE"
+            disabled={busy}
+            onChange={(event) => {
+              setCompetition(event.target.value)
+            }}
+            className={fieldClass}
+          />
+          {/* Said out loud because the placeholder reads as an example to follow rather than as
+              one option, and plenty of what the club builds isn't entered into anything. The
+              column is nullable and both this page and the projects list drop the segment when
+              it's empty, so a blank box is a finished answer rather than a gap. */}
+          <p className="text-faint mt-1.5 text-[11px] leading-[1.5]">
+            Optional.
+          </p>
         </div>
 
         <div>

@@ -1,9 +1,10 @@
-import { Link, useParams, useSearchParams } from 'react-router'
+import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router'
 import { FormEyebrow, FormHeading, FormPanel } from '../../components/shared/formChrome'
 import type { ApiProjectDetail, ApiProjectDocument } from '../../lib/api/api'
 import { fileSize, longDate } from '../../lib/format/formats'
 import { storedFileDownloadUrl, storedFileUrl } from '../../lib/media/storedFiles'
-import { useApi } from '../../lib/api/useApi'
+import { useProjectDetail } from '../../lib/projects/useProjectDetail'
+import { termName } from '../../lib/projects/semesters'
 
 /**
  * `/projects/:slug/docs` — everything a project has written down.
@@ -13,16 +14,17 @@ import { useApi } from '../../lib/api/useApi'
  * should get a link rather than a Drive invite. Nothing here is a permission boundary; the
  * uploads are, behind `requireProjectLead` on the server.
  *
- * `useApi` rather than the bespoke loader `ProjectPage` carries. That one exists to refetch after
- * an edit, and nothing on this page edits anything.
- *
  * It reads the whole project rather than a documents endpoint of its own, because there is no
  * documents endpoint: the list rides on `GET /projects/:slug` so the project page can draw the
  * `/ RESOURCES` row that leads here without a second request.
  */
 export function ProjectDocsPage() {
   const { slug = '' } = useParams()
-  const state = useApi<ApiProjectDetail>(`/projects/${slug}`)
+  const { search } = useLocation()
+  const { state, moved } = useProjectDetail(slug)
+
+  // The `?doc=` goes with it: a link somebody was sent names a document, not only a project.
+  if (moved) return <Navigate to={`/projects/${moved}/docs${search}`} replace />
 
   return (
     <section className="px-page py-14 wide:py-20">
@@ -73,7 +75,13 @@ function Docs({ project }: { project: ApiProjectDetail }) {
   const [params, setParams] = useSearchParams()
   const asked = params.get('doc')
 
-  const documents = project.documents
+  // Its own first, then what earlier semesters published, each saying which.
+  const documents = [
+    ...project.documents.map((document) => ({ ...document, from: null })),
+    ...project.history.flatMap((semester) =>
+      semester.documents.map((document) => ({ ...document, from: termName(semester) })),
+    ),
+  ]
   // A `?doc=` naming something that has been withdrawn falls back to the first
   // rather than rendering an empty frame — the link was right when it was sent.
   const open = documents.find((document) => document.id === asked) ?? documents[0]
@@ -121,6 +129,7 @@ function Docs({ project }: { project: ApiProjectDetail }) {
                     </span>
 
                     <span className="text-faint mt-1 block font-mono text-[11px] tracking-[0.06em]">
+                      {document.from && `${document.from} · `}
                       {document.authorName} · {fileSize(document.fileSize)}
                     </span>
                   </button>

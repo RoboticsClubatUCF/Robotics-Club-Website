@@ -19,11 +19,9 @@ const project = (over: Partial<ApiProjectDetail> = {}): ApiProjectDetail => ({
   title: 'Project S.T.O.R.M.',
   summary: null,
   description: null,
-  season: null,
   // Every project carries the term it is built for, and the dashboard
   // splits on it. Pinned rather than left to today's date.
-  termYear: 2035,
-  termSeason: 'FALL',
+  semesters: [{ termYear: 2035, termSeason: 'FALL' }],
   competition: null,
   status: 'IN_PROGRESS',
   coverUrl: null,
@@ -34,13 +32,13 @@ const project = (over: Partial<ApiProjectDetail> = {}): ApiProjectDetail => ({
   galleryHeading: null,
   resourcesHeading: null,
   teamHeading: null,
-  featured: false,
   startedAt: null,
   completedAt: null,
   members: [],
   images: [],
   links: [],
   documents: [],
+  history: [],
   ...over,
 })
 
@@ -323,8 +321,7 @@ describe('ProjectEditor', () => {
         : urlOf(input).endsWith('/links')
           ? json([])
           : json({
-              season: '2026-2027',
-              competition: null,
+              competition: 'URC',
               description: null,
             }),
     )
@@ -332,10 +329,8 @@ describe('ProjectEditor', () => {
 
     renderEditor()
 
-    // Season and competition were create-only fields until the desk needed
-    // them editable — they go up in the same patch as the rest of the writing.
-    fireEvent.change(screen.getByLabelText('SEASON'), {
-      target: { value: '2026-2027' },
+    fireEvent.change(screen.getByLabelText('COMPETITION'), {
+      target: { value: 'URC' },
     })
 
     await saveIt()
@@ -344,8 +339,7 @@ describe('ProjectEditor', () => {
 
     const [, projectInit] = writesOf(fetchMock)[0]
     expect(JSON.parse(projectInit?.body as string)).toEqual({
-      season: '2026-2027',
-      competition: null,
+      competition: 'URC',
       description: null,
     })
 
@@ -369,7 +363,7 @@ describe('ProjectEditor', () => {
         ? emptyRoster()
         : urlOf(input).endsWith('/links')
           ? json([])
-          : json({ season: null, competition: null, description: written }),
+          : json({ competition: null, description: written }),
     )
     vi.stubGlobal('fetch', fetchMock)
 

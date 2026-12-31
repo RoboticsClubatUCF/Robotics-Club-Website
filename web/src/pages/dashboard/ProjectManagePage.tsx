@@ -27,12 +27,12 @@ import type {
   ApiManagedProject,
   ApiMeEvent,
   ApiTermDates,
-  ApiProjectDetail,
   ApiProjectTeamMember,
   ApiProjectTeamView,
   ApiTeam,
   EventType,
   ProjectMemberRank,
+  ProjectStatus,
 } from '../../lib/api/api'
 import {
   EVENT_TYPES,
@@ -63,6 +63,8 @@ import { SubNav } from '../../components/dashboard/SubNav'
 import { SubPage } from '../../components/dashboard/SubPage'
 import { GoogleCalendarPanel } from '../../components/dashboard/GoogleCalendarPanel'
 import { projectPages, type ManagePart } from '../../lib/dashboard/subPages'
+import { SemesterList } from '../../components/projects/SemesterList'
+import { useProjectDetail } from '../../lib/projects/useProjectDetail'
 
 /**
  * The lead's side of a project: members, teams, the meeting schedule and its meetings.
@@ -102,6 +104,7 @@ const PART_LABEL: Record<ManagePart, string> = {
   events: 'PROJECT EVENTS',
   meetings: 'MEETINGS',
   calendars: 'CALENDARS',
+  history: 'HISTORY',
   settings: 'SETTINGS',
 }
 
@@ -181,7 +184,7 @@ export function ProjectManagePage({ part }: { part: ManagePart }) {
 /** Only ever reached by an officer with no membership row — see the call
     site — which is why `officer` below is a constant rather than a prop. */
 function ResolveBySlug({ slug, part }: { slug: string; part: ManagePart }) {
-  const detail = useApi<ApiProjectDetail>(`/projects/${slug}`)
+  const { state: detail } = useProjectDetail(slug)
 
   if (detail.status === 'loading') {
     return <div aria-busy="true" className="border-rule bg-base-200 h-40 border" />
@@ -236,6 +239,9 @@ function Manage({
   const [view, setView] = useState<ApiState<ApiProjectTeamView>>({
     status: 'loading',
   })
+  // Read when it's first opened, and kept from then on like its siblings.
+  const [historySeen, setHistorySeen] = useState(part === 'history')
+  if (part === 'history' && !historySeen) setHistorySeen(true)
   // The events sub-page stays mounted, so it's told when a calendar changes its list.
   const [calendarChanges, setCalendarChanges] = useState(0)
 
@@ -348,8 +354,16 @@ function Manage({
               cancelling one is done while looking at the pattern. */}
           <SubPage shown={part === 'meetings'}>
             <div className="grid-fluid max-w-[80rem] items-start gap-5 [--col-min:30rem]">
-              <MeetingSection project={project} reload={load} officer={officer} />
-              {hasSchedule(project) && (
+              {project.status === 'ARCHIVED' ? (
+                <FormPanel>
+                  <p className="text-dim text-sm leading-[1.7] text-pretty">
+                    This project is archived, so it isn&rsquo;t meeting.
+                  </p>
+                </FormPanel>
+              ) : (
+                <MeetingSection project={project} reload={load} officer={officer} />
+              )}
+              {hasSchedule(project) && !project.meetingsCarried && project.status !== 'ARCHIVED' && (
                 <UpcomingMeetingsSection
                   /* Keyed on the saved schedule, so saving a new one refetches the list. */
                   key={JSON.stringify(draftBody(draftOf(project)))}
@@ -372,10 +386,24 @@ function Manage({
               />
             </div>
           </SubPage>
+          <SubPage shown={part === 'history'}>
+            <div className="max-w-[56rem]">
+              {historySeen && <SemesterList projectId={projectId} officer={officer} />}
+            </div>
+          </SubPage>
           <SubPage shown={part === 'settings'}>
             <div className="grid max-w-[46rem] gap-5">
               <DiscordRoleSection project={project} reload={load} />
-              <DangerSection projectId={projectId} title={project.title} reloadProjects={reloadProjects} />
+              <ArchiveSection
+                project={project}
+                officer={officer}
+                onChanged={async () => {
+                  await Promise.all([load(), reloadProjects()])
+                }}
+              />
+              {officer && (
+                <DangerSection projectId={projectId} title={project.title} reloadProjects={reloadProjects} />
+              )}
             </div>
           </SubPage>
         </>
@@ -1336,9 +1364,22 @@ function MeetingSection({
       <p className="text-faint mb-1 font-mono text-[10px] font-medium tracking-[0.16em]">
         MEETING SCHEDULE
       </p>
-      <p className="text-dim mb-4 text-[13px] leading-[1.6] text-pretty">
-        Every member&rsquo;s calendar carries this, to the end of the semester.
-      </p>
+      {!project.meetingsCarried && (
+        <p className="text-dim mb-4 text-[13px] leading-[1.6] text-pretty">
+          Every member&rsquo;s calendar carries this, to the end of the semester.
+        </p>
+      )}
+
+      {scheduled && (
+        <CarriedSchedule
+          project={project}
+          onKept={async () => {
+            await reload()
+            // What was kept is what the server has, not whatever was half typed below.
+            setDraft(draftOf(project))
+          }}
+        />
+      )}
 
       <form onSubmit={save} className="space-y-4">
         <MeetingScheduleFields
@@ -1464,6 +1505,70 @@ function MeetingSection({
         </div>
       )}
     </FormPanel>
+  )
+}
+
+/**
+ * Last semester's times, waiting for the lead to say they still hold. The answer stays where the
+ * question was, since the form's own status line is a screen further down on a phone.
+ */
+function CarriedSchedule({
+  project,
+  onKept,
+}: {
+  project: ApiProjectTeamView['project']
+  onKept: () => Promise<void>
+}) {
+  const { message, busy, run } = useSectionStatus()
+  const [kept, setKept] = useState(false)
+  const keptRef = useRef<HTMLParagraphElement>(null)
+
+  useEffect(() => {
+    // The button it was has gone.
+    if (kept) keptRef.current?.focus()
+  }, [kept])
+
+  if (kept && !project.meetingsCarried) {
+    return (
+      <p
+        ref={keptRef}
+        role="status"
+        tabIndex={-1}
+        className="text-success mb-4 text-[13px] outline-none"
+      >
+        Kept. They&rsquo;re on every member&rsquo;s calendar now.
+      </p>
+    )
+  }
+  if (!project.meetingsCarried) return null
+
+  return (
+    <div className="border-primary/35 bg-primary/5 mt-3 mb-4 border p-4">
+      <p className="text-sm leading-[1.6] text-pretty">
+        These are last semester&rsquo;s times. No calendar shows them until you keep them or save
+        new ones.
+      </p>
+      <button
+        type="button"
+        aria-disabled={busy}
+        className="btn btn-outline border-base-content/28 text-base-content hover:border-base-content hover:bg-base-content/6 hover:text-base-content mt-3 h-auto min-h-11 px-5 py-2.5 text-[12px] font-semibold wide:min-h-0"
+        onClick={() => {
+          if (busy) return
+          void run(async () => {
+            await postJson(`/projects/${project.id}/meetings/keep`, {})
+            await onKept()
+            setKept(true)
+          })
+        }}
+      >
+        {busy ? 'KEEPING…' : 'KEEP THESE TIMES'}
+      </button>
+      {message && (
+        <p role="status" className="text-error mt-2 text-[12px]">
+          {message}
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -1839,6 +1944,104 @@ function DiscordRoleSection({
   )
 }
 
+// ----------------------------------------------------------------- archive
+
+/** Ending a project, or bringing it back. A lead may do the first and only an officer the second. */
+function ArchiveSection({
+  project,
+  officer,
+  onChanged,
+}: {
+  project: ApiProjectTeamView['project']
+  officer: boolean
+  onChanged: () => Promise<void>
+}) {
+  const { message, busy, run } = useSectionStatus()
+  const [asking, setAsking] = useState(false)
+  const [done, setDone] = useState('')
+  const doneRef = useRef<HTMLParagraphElement>(null)
+  const archived = project.status === 'ARCHIVED'
+
+  useEffect(() => {
+    // The button that did it has changed or gone.
+    if (done) doneRef.current?.focus()
+  }, [done])
+
+  const set = (status: ProjectStatus) => {
+    setDone('')
+    return run(async () => {
+      await patchJson(`/projects/${project.id}`, { status })
+      await onChanged()
+      setAsking(false)
+      setDone(status === 'ARCHIVED' ? 'Archived.' : 'It’s running again.')
+    }).then(() => {
+      setAsking(false)
+    })
+  }
+
+  return (
+    <FormPanel>
+      <p className="text-faint mb-1 font-mono text-[10px] font-medium tracking-[0.16em]">
+        {archived ? 'ARCHIVED' : 'ARCHIVE THIS PROJECT'}
+      </p>
+      <p className="text-dim mb-4 text-[13px] leading-[1.6] text-pretty">
+        {!archived
+          ? 'For a build that’s over. Its page and history stay, its meetings stop, and nobody new can join.'
+          : officer
+            ? 'If it ended in an earlier semester, it comes back with only its leads.'
+            : 'An officer can bring it back.'}
+      </p>
+      {(!archived || officer) && (
+        <button
+          type="button"
+          aria-disabled={busy}
+          className="btn btn-outline border-base-content/28 text-base-content hover:border-base-content hover:bg-base-content/6 hover:text-base-content h-auto min-h-11 px-5 py-2.5 text-[12px] font-semibold wide:min-h-0"
+          onClick={() => {
+            if (busy) return
+            if (archived) void set('IN_PROGRESS')
+            else setAsking(true)
+          }}
+        >
+          {archived ? 'BRING IT BACK' : 'ARCHIVE'}
+        </button>
+      )}
+      {done && (
+        <p
+          ref={doneRef}
+          role="status"
+          tabIndex={-1}
+          className="text-success mt-2 text-[12px] outline-none"
+        >
+          {done}
+        </p>
+      )}
+      {message && (
+        <p role="status" className="text-error mt-2 text-[12px]">
+          {message}
+        </p>
+      )}
+
+      {asking && (
+        <ConfirmDialog
+          title={`Archive ${project.title}?`}
+          confirmLabel={busy ? 'ARCHIVING…' : 'ARCHIVE IT'}
+          tone="primary"
+          busy={busy}
+          onDismiss={() => {
+            setAsking(false)
+          }}
+          onConfirm={() => void set('ARCHIVED')}
+        >
+          <p>
+            Its meetings come off every calendar.{' '}
+            {officer ? 'You can bring it back from here.' : 'Only an officer can bring it back.'}
+          </p>
+        </ConfirmDialog>
+      )}
+    </FormPanel>
+  )
+}
+
 // ------------------------------------------------------------------ danger
 
 function DangerSection({
@@ -1896,12 +2099,12 @@ function DangerSection({
           other copy of those files
         </li>
         <li>its write-up, its resource links and its page on the public site</li>
+        <li>every semester before this one, with its people and results</li>
       </ul>
 
       <p className="text-faint mb-4 text-[12px] leading-[1.6] text-pretty">
         Everyone on it loses the project&rsquo;s Discord role. If the build is
-        simply over, leave it: it moves to past projects when its semester ends
-        and keeps its page.
+        simply over, archive it instead.
       </p>
 
       <button

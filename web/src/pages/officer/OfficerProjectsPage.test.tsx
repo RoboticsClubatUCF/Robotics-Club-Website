@@ -7,6 +7,7 @@ import type { DashboardContext } from '../../components/dashboard/DashboardLayou
 import type {
   ApiManagedProject,
   ApiMyProject,
+  ApiOrganizedProject,
   ApiTerm,
   UserRole,
 } from '../../lib/api/api'
@@ -19,9 +20,6 @@ import { urlOf } from '../../test/stubFetch'
  * that doesn't exist until the project does. The tests that matter are about the seam that
  * creates — the project is live between the steps, and somebody who stops halfway has to be told
  * so and given a way out.
- *
- * The second panel is duplication, which exists because the dashboard became term-scoped: a
- * build that runs for years is one row per term now.
  *
  * Appointing a lead used to be tested here and isn't any more — it moved to the roles desk, and
  * so did its tests.
@@ -40,11 +38,12 @@ const created: ApiManagedProject = {
   slug: 'mars-rover',
   title: 'Mars Rover',
   summary: 'Research, design, build and test a Mars rover.',
-  season: null,
   // Every project carries the term it is built for, and the dashboard
   // splits on it. Pinned rather than left to today's date.
   termYear: 2035,
   termSeason: 'FALL',
+  hidden: false,
+  meetingsCarried: false,
   competition: null,
   status: 'IN_PROGRESS',
   coverUrl: null,
@@ -55,7 +54,6 @@ const created: ApiManagedProject = {
   galleryHeading: null,
   resourcesHeading: null,
   teamHeading: null,
-  featured: false,
   startedAt: null,
   completedAt: null,
   meetingRepeat: null,
@@ -74,14 +72,18 @@ const created: ApiManagedProject = {
   discordRoleId: null,
 }
 
-/** A project already on the books, for the duplicate panel to copy from. */
-const existing: ApiManagedProject = {
-  ...created,
+/** A project already on the books, as the officers' list has it. */
+const existing: ApiOrganizedProject = {
   id: 'p-old',
   slug: 'rover-one',
   title: 'Rover One',
-  termYear: 2034,
-  termSeason: 'SPRING',
+  status: 'ARCHIVED',
+  hidden: false,
+  pinned: false,
+  semesters: [
+    { termYear: 2034, termSeason: 'SPRING' },
+    { termYear: 2033, termSeason: 'FALL' },
+  ],
 }
 
 const mine = (rank: ApiMyProject['rank']): ApiMyProject => ({
@@ -155,14 +157,8 @@ const renderPage = (
     </MemoryRouter>,
   )
 
-/**
- * The create panel, scoped. The duplicate form is on another sub-page now, but scoping is
- * still what makes these queries say which form they mean.
- */
+/** The create panel, scoped. */
 const createPanel = () => within(screen.getByText('CREATE A PROJECT').closest('div')!)
-
-const duplicatePanel = () =>
-  within(screen.getByText('RUN ONE AGAIN NEXT TERM').closest('div')!)
 
 /**
  * Fills the create form and submits it. No lead is picked: the field is optional now.
@@ -264,12 +260,9 @@ function stubDesk(over: Record<string, unknown> = {}) {
         201,
       )
     }
-    if (url.includes('/officer/projects') && url.endsWith('/duplicate')) {
-      return json(over.duplicate ?? { ...created, id: 'p-copy' }, 201)
+    if (url.includes('/officer/organize')) {
+      return json({ projects: over.projects ?? [existing], suggestions: [] })
     }
-    // The duplicate panel's source list. One project, so the select has
-    // something to pick and the term suffix has something to print.
-    if (url.includes('/projects?')) return json(over.projects ?? [existing])
     // The term the date picker greys days by. Fall 2035, so no day is past.
     if (url.includes('/terms/current')) {
       return json({
@@ -291,22 +284,15 @@ afterEach(() => {
 })
 
 describe('OfficerProjectsPage', () => {
-  it('reads the list to organize only while that page is open, and only for officers', async () => {
-    const fetch = stubDesk()
+  it('opens ORGANIZE for officers only', async () => {
+    const fetch = stubDesk({ projects: [] })
     vi.stubGlobal('fetch', fetch)
-    const asked = () => fetch.mock.calls.filter(([input]) => urlOf(input).includes('/officer/organize'))
 
-    const { unmount } = renderPage(context(), 'all')
-    await screen.findByText('SHOW PAST PROJECTS (1)')
-    unmount()
     renderPage(context('MEMBER'), 'organize').unmount()
-    expect(asked()).toHaveLength(0)
+    expect(fetch).not.toHaveBeenCalled()
 
-    fetch.mockImplementation((input) =>
-      json(urlOf(input).includes('/officer/organize') ? { projects: [], suggestions: [] } : []),
-    )
     renderPage(context(), 'organize')
-    expect(await screen.findByText('There are no projects yet.')).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Every project' })).toBeInTheDocument()
   })
 
   /**
@@ -512,7 +498,7 @@ describe('OfficerProjectsPage', () => {
         if (url.includes('/officer/projects') && init?.method === 'POST') {
           return json(created, 201)
         }
-        return json([])
+        return json(url.includes('/officer/organize') ? { projects: [], suggestions: [] } : [])
       }),
     )
     renderPage(context(), 'new')
@@ -558,14 +544,10 @@ describe('OfficerProjectsPage', () => {
 
     await createProject()
 
-    // Unscoped, and that is the assertion: the duplicate panel is on screen
-    // throughout and has fields of the same shape, so these queries only find
-    // one each because its labels say NEW TITLE and NEW SEASON.
     expect(screen.getByLabelText('TITLE')).toHaveValue('Mars Rover')
     expect(screen.getByLabelText('SUMMARY')).toHaveValue(
       'Research, design, build and test a Mars rover.',
     )
-    expect(screen.getByLabelText('SEASON')).toBeInTheDocument()
     expect(screen.getByLabelText('COMPETITION')).toBeInTheDocument()
   })
 
@@ -659,7 +641,7 @@ describe('OfficerProjectsPage', () => {
         if (url.includes('/officer/projects') && init?.method === 'POST') {
           return json({ error: 'A project already has that slug.' }, 409)
         }
-        return json([])
+        return json(url.includes('/officer/organize') ? { projects: [], suggestions: [] } : [])
       }),
     )
     renderPage(context(), 'new')
@@ -669,120 +651,6 @@ describe('OfficerProjectsPage', () => {
     expect(screen.getByText('A project already has that slug.')).toBeInTheDocument()
     expect(createPanel().getByLabelText('TITLE')).toHaveValue('Mars Rover')
     expect(createPanel().getByLabelText(/SLUG/)).toHaveValue('mars-rover')
-  })
-})
-
-/**
- * Running last term's project again this term.
- *
- * The club's builds outlast a semester, and the dashboard is term-scoped now,
- * so a build that carries on is one row per term. This is the panel that makes
- * the next row.
- */
-describe('duplicating a project', () => {
-  const pickSource = () => {
-    fireEvent.change(duplicatePanel().getByLabelText('COPY FROM'), {
-      target: { value: 'p-old' },
-    })
-  }
-
-  it('names the term beside each project to copy from', async () => {
-    vi.stubGlobal('fetch', stubDesk())
-    renderPage(context(), 'again')
-    await act(async () => {})
-
-    // A build run three years running is three rows with one name, so the
-    // title alone would not say which one is being copied.
-    expect(
-      duplicatePanel().getByRole('option', { name: 'Rover One — Spring 2034' }),
-    ).toBeInTheDocument()
-  })
-
-  it('sends the new slug and the term, and lands in the editor', async () => {
-    const fetchMock = stubDesk()
-    vi.stubGlobal('fetch', fetchMock)
-    renderPage(context(), 'again')
-    await act(async () => {})
-
-    pickSource()
-    fireEvent.change(duplicatePanel().getByLabelText(/NEW SLUG/), {
-      target: { value: 'rover-two' },
-    })
-    fireEvent.change(duplicatePanel().getByLabelText('TERM'), {
-      target: { value: 'FALL' },
-    })
-    fireEvent.change(duplicatePanel().getByLabelText('YEAR'), {
-      target: { value: '2035' },
-    })
-
-    await act(async () => {
-      fireEvent.click(duplicatePanel().getByRole('button', { name: 'DUPLICATE IT' }))
-    })
-
-    const call = fetchMock.mock.calls.find(([input]) =>
-      urlOf(input).endsWith('/duplicate'),
-    )
-    expect(call).toBeDefined()
-    expect(urlOf(call![0])).toContain('/officer/projects/p-old/duplicate')
-    expect(JSON.parse(call![1]!.body as string)).toMatchObject({
-      slug: 'rover-two',
-      termYear: 2035,
-      termSeason: 'FALL',
-    })
-
-    // Straight into the editor, because the first thing anybody does after
-    // duplicating is change the summary.
-    expect(screen.getByText(/is live/)).toBeInTheDocument()
-  })
-
-  /** Leaving both blank means "the term we are in", which the server decides. */
-  it('sends no term when neither field is filled', async () => {
-    const fetchMock = stubDesk()
-    vi.stubGlobal('fetch', fetchMock)
-    renderPage(context(), 'again')
-    await act(async () => {})
-
-    pickSource()
-    fireEvent.change(duplicatePanel().getByLabelText(/NEW SLUG/), {
-      target: { value: 'rover-two' },
-    })
-
-    await act(async () => {
-      fireEvent.click(duplicatePanel().getByRole('button', { name: 'DUPLICATE IT' }))
-    })
-
-    const call = fetchMock.mock.calls.find(([input]) =>
-      urlOf(input).endsWith('/duplicate'),
-    )
-    const body = JSON.parse(call![1]!.body as string) as Record<string, unknown>
-    expect(body).not.toHaveProperty('termYear')
-    expect(body).not.toHaveProperty('termSeason')
-  })
-
-  /** The server's own sentence, printed rather than flattened into an apology. */
-  it('keeps what was typed when the slug is taken', async () => {
-    const fetchMock = vi.fn((input: string | URL | Request) =>
-      urlOf(input).endsWith('/duplicate')
-        ? json({ error: 'A project already has that slug.' }, 409)
-        : urlOf(input).includes('/projects?')
-          ? json([existing])
-          : json({}),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-    renderPage(context(), 'again')
-    await act(async () => {})
-
-    pickSource()
-    fireEvent.change(duplicatePanel().getByLabelText(/NEW SLUG/), {
-      target: { value: 'rover-one' },
-    })
-
-    await act(async () => {
-      fireEvent.click(duplicatePanel().getByRole('button', { name: 'DUPLICATE IT' }))
-    })
-
-    expect(screen.getByText('A project already has that slug.')).toBeInTheDocument()
-    expect(duplicatePanel().getByLabelText(/NEW SLUG/)).toHaveValue('rover-one')
   })
 })
 
@@ -810,75 +678,6 @@ describe('the project Discord role', () => {
       discordRoleId: '984535585270157362',
     })
   })
-
-  it('says nothing about the role when the duplicate box is left blank', async () => {
-    // Blank means "same as the original", the rule NEW TITLE already follows,
-    // and the server is what carries it across. Sending an explicit null here
-    // would silently strip the crew role off next semester's row.
-    const fetchMock = stubDesk()
-    vi.stubGlobal('fetch', fetchMock)
-    renderPage(context(), 'again')
-    await act(async () => {})
-
-    fireEvent.change(duplicatePanel().getByLabelText('COPY FROM'), {
-      target: { value: 'p-old' },
-    })
-    fireEvent.change(duplicatePanel().getByLabelText(/NEW SLUG/), {
-      target: { value: 'rover-two' },
-    })
-
-    await act(async () => {
-      fireEvent.click(duplicatePanel().getByRole('button', { name: 'DUPLICATE IT' }))
-    })
-
-    const call = fetchMock.mock.calls.find(([input]) =>
-      urlOf(input).endsWith('/duplicate'),
-    )
-    expect(JSON.parse(call![1]!.body as string)).not.toHaveProperty('discordRoleId')
-  })
-
-  it('sends a different role when the officer names one', async () => {
-    const fetchMock = stubDesk()
-    vi.stubGlobal('fetch', fetchMock)
-    renderPage(context(), 'again')
-    await act(async () => {})
-
-    fireEvent.change(duplicatePanel().getByLabelText('COPY FROM'), {
-      target: { value: 'p-old' },
-    })
-    fireEvent.change(duplicatePanel().getByLabelText(/NEW SLUG/), {
-      target: { value: 'rover-two' },
-    })
-    fireEvent.change(duplicatePanel().getByLabelText('NEW DISCORD ROLE'), {
-      target: { value: '1242854709300039781' },
-    })
-
-    await act(async () => {
-      fireEvent.click(duplicatePanel().getByRole('button', { name: 'DUPLICATE IT' }))
-    })
-
-    const call = fetchMock.mock.calls.find(([input]) =>
-      urlOf(input).endsWith('/duplicate'),
-    )
-    expect(JSON.parse(call![1]!.body as string)).toMatchObject({
-      discordRoleId: '1242854709300039781',
-    })
-  })
-
-  /**
-   * Both panels are on screen together, so the two labels have to differ —
-   * the rule that gave the duplicate form NEW TITLE and NEW SLUG. Unscoped
-   * queries are the assertion.
-   */
-  it('labels the two role fields differently', async () => {
-    vi.stubGlobal('fetch', stubDesk())
-    renderPage(context(), 'new')
-    await act(async () => {})
-
-    // Both forms stay mounted, one hidden, so their labels still have to differ.
-    expect(screen.getByLabelText('DISCORD ROLE')).toBeInTheDocument()
-    expect(screen.getByLabelText('NEW DISCORD ROLE')).not.toBeVisible()
-  })
 })
 
 /**
@@ -890,25 +689,23 @@ describe('the project Discord role', () => {
  * the link, and that it points at the lead's own URL.
  */
 describe('reaching any project from the desk', () => {
-  /** This semester's build. Handed to the stub *second* so the assertions
-      below are about the split rather than about the input order. */
-  const running: ApiManagedProject = {
-    ...created,
+  const running: ApiOrganizedProject = {
+    ...existing,
     id: 'p-now',
     slug: 'rover-now',
     title: 'Rover Now',
-    termYear: term.year,
-    termSeason: term.season,
+    status: 'IN_PROGRESS',
+    hidden: true,
   }
 
   const everyPanel = () => within(screen.getByText('EVERY PROJECT').closest('div')!)
 
   const hrefs = () =>
     everyPanel()
-      .getAllByRole('link', { name: 'MANAGE' })
+      .getAllByRole('link', { name: /^Manage / })
       .map((link) => link.getAttribute('href'))
 
-  it('shows this semester and keeps older terms behind the button', async () => {
+  it('shows what is running and keeps the archive behind the button', async () => {
     vi.stubGlobal('fetch', stubDesk({ projects: [existing, running] }))
     renderPage(context(), 'all')
     await act(async () => {})
@@ -917,6 +714,8 @@ describe('reaching any project from the desk', () => {
     // segment in a URL a lead is entitled to would be a lie in the address bar.
     expect(hrefs()).toEqual(['/dashboard/projects/rover-now/manage'])
     expect(everyPanel().queryByText('Rover One')).not.toBeInTheDocument()
+    // Hidden from the public, and never from here.
+    expect(everyPanel().getByText(/Hidden/)).toBeInTheDocument()
 
     // The count is on the button, because "there are more" and "there are
     // fifty-five more" are different things to know before pressing it.
@@ -925,7 +724,7 @@ describe('reaching any project from the desk', () => {
     ).toBeInTheDocument()
   })
 
-  it('reveals the older terms on press, and hides them again', async () => {
+  it('reveals the archive on press, and hides it again', async () => {
     vi.stubGlobal('fetch', stubDesk({ projects: [existing, running] }))
     renderPage(context(), 'all')
     await act(async () => {})
@@ -936,52 +735,30 @@ describe('reaching any project from the desk', () => {
       '/dashboard/projects/rover-now/manage',
       '/dashboard/projects/rover-one/manage',
     ])
-    // The term is printed on the archive rows and not on this semester's,
-    // where every row carries the same one.
-    expect(everyPanel().getByText('Spring 2034')).toBeInTheDocument()
+    expect(everyPanel().getAllByText(/Fall 2033 – Spring 2034/)).toHaveLength(2)
 
     fireEvent.click(everyPanel().getByRole('button', { name: 'HIDE PAST PROJECTS' }))
     expect(hrefs()).toEqual(['/dashboard/projects/rover-now/manage'])
   })
 
   it('says nothing is running rather than drawing an empty panel', async () => {
-    // Only the 2034 project, and the term is FALL 2026.
     vi.stubGlobal('fetch', stubDesk({ projects: [existing] }))
     renderPage(context(), 'all')
     await act(async () => {})
 
     const panel = everyPanel()
-    expect(panel.getByText('Nothing is running this semester.')).toBeInTheDocument()
+    expect(panel.getByText('Nothing is running right now.')).toBeInTheDocument()
     // Still reachable — it is hidden, not gone.
     expect(
       panel.getByRole('button', { name: 'SHOW PAST PROJECTS (1)' }),
     ).toBeInTheDocument()
   })
 
-  it('hides nothing while the term is still in flight', async () => {
-    vi.stubGlobal('fetch', stubDesk({ projects: [existing, running] }))
-    renderPage(
-      {
-        ...context(),
-        membership: { status: 'loading' },
-      },
-      'all',
-    )
-    await act(async () => {})
-
-    // An unanswered question must not read as "no projects this semester",
-    // which is what splitting on a term nobody has yet would draw.
-    expect(hrefs()).toHaveLength(2)
-    expect(
-      everyPanel().queryByRole('button', { name: /SHOW PAST PROJECTS/ }),
-    ).not.toBeInTheDocument()
-  })
-
   it('says so rather than emptying the panel when the list will not load', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((input: string | URL | Request) =>
-        urlOf(input).includes('/projects?') ? json({ error: 'nope' }, 500) : json({}),
+        urlOf(input).includes('/officer/organize') ? json({ error: 'nope' }, 500) : json({}),
       ),
     )
     renderPage(context(), 'all')

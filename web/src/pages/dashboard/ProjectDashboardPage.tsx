@@ -13,7 +13,7 @@ import {
 import { LeaveProjectButton } from '../../components/shared/LeaveProjectButton'
 import { getJson } from '../../lib/api/api'
 import type { ApiMyProject, ApiProjectTeamView } from '../../lib/api/api'
-import { meetingLine, meetingNote } from '../../lib/events/meetings'
+import { meetingNote, meetsLine } from '../../lib/events/meetings'
 import { useApi } from '../../lib/api/useApi'
 
 /**
@@ -79,7 +79,7 @@ function ProjectHome({ membership }: { membership: ApiMyProject }) {
   const { user, membership: dues } = useOutletContext<DashboardContext>()
   const { project, rank, title, team } = membership
   // A lead's manage pages, listed as the rail lists them: on phones, or at every width for a
-  // past project the rail no longer shows. Not while dues lock them.
+  // archived project the rail doesn't show. Not while dues lock them.
   const pages =
     rank === 'MEMBER' || duesLocked(dues, user.role)
       ? []
@@ -93,8 +93,9 @@ function ProjectHome({ membership }: { membership: ApiMyProject }) {
     .filter(Boolean)
     .join(' · ')
 
-  const meets = meetingLine(project)
-  const note = meetingNote(project)
+  const meets = meetsLine(project)
+  const archived = project.status === 'ARCHIVED'
+  const note = project.meetingsCarried || archived ? null : meetingNote(project)
 
   return (
     <>
@@ -111,13 +112,16 @@ function ProjectHome({ membership }: { membership: ApiMyProject }) {
         </p>
       )}
 
-      {(standing || meets) && (
+      {(standing || meets || archived) && (
         <p
           className={`font-mono text-[11px] font-medium tracking-[0.14em] text-faint ${
             note ? 'mb-1.5' : 'mb-6'
           }`}
         >
-          {[standing, meets].filter(Boolean).join('  ·  ').toUpperCase()}
+          {[archived ? 'Archived' : null, standing, meets]
+            .filter(Boolean)
+            .join('  ·  ')
+            .toUpperCase()}
         </p>
       )}
 

@@ -161,8 +161,8 @@ const stats = (over: Partial<ApiStatistics> = {}): ApiStatistics => ({
   activity: {
     terms: [0, 1, 2, 3].map(() => ({ projects: 0, projectSeats: 0, clubEvents: 0, projectEvents: 0, contactMessages: 0 })),
     projects: [
-      { id: 'a', slug: 'arm', title: 'Arm', status: 'IN_PROGRESS', leads: 1, members: 6, meetings: 9, events: 1, prints: 4 },
-      { id: 'b', slug: 'buoy', title: 'Buoy', status: 'CONCEPT', leads: 0, members: 0, meetings: 0, events: 0, prints: 0 },
+      { id: 'a', slug: 'arm', title: 'Arm', leads: 1, members: 6, meetings: 9, events: 1, prints: 4 },
+      { id: 'b', slug: 'buoy', title: 'Buoy', leads: 0, members: 0, meetings: 0, events: 0, prints: 0 },
     ],
   },
   survey: {
@@ -335,11 +335,11 @@ describe('the new figures', () => {
     expect(within(latest).getByText('No reason given.')).toBeVisible()
   })
 
-  it("flags this semester's projects that need a look, first", async () => {
+  it('flags the running projects that need a look, first', async () => {
     vi.stubGlobal('fetch', stubFetch({ '/officer/statistics': stats() }))
     renderPage('activity')
 
-    const table = await screen.findByRole('region', { name: /THIS SEMESTER.S PROJECTS/ })
+    const table = await screen.findByRole('region', { name: /RUNNING PROJECTS/ })
     const rows = within(table).getAllByRole('row').slice(1)
     expect(within(rows[0]!).getByRole('link', { name: 'Buoy' })).toHaveAttribute(
       'href',

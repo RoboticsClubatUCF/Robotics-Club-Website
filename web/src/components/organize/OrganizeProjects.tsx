@@ -8,19 +8,17 @@ import { FormPanel } from '../shared/formChrome'
 import { MergeDialog } from './MergeDialog'
 import { OrganizeRow } from './OrganizeRow'
 
-type Filter = 'all' | 'undecided' | 'running' | 'archived' | 'hidden'
+type Filter = 'all' | 'running' | 'archived' | 'hidden'
 
 const MATCHES: Record<Filter, (project: ApiOrganizedProject) => boolean> = {
   all: () => true,
-  undecided: (project) => project.archived === null,
-  running: (project) => project.archived === false,
-  archived: (project) => project.archived === true,
+  running: (project) => project.status === 'IN_PROGRESS',
+  archived: (project) => project.status === 'ARCHIVED',
   hidden: (project) => project.hidden,
 }
 
 const LABEL: Record<Filter, string> = {
   all: 'ALL',
-  undecided: 'NEEDS A DECISION',
   running: 'IN PROGRESS',
   archived: 'ARCHIVED',
   hidden: 'HIDDEN',
@@ -41,8 +39,8 @@ export function OrganizeProjects() {
   // Every write answers with the whole list, so the newest answer is the page.
   const [written, setWritten] = useState<ApiOrganizer | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
-  // Rows stay until another filter is pressed. Deciding one under NEEDS A DECISION would
-  // otherwise take it, and the focus on it, off the page before a mistake could be undone.
+  // Rows stay until another filter is pressed. Archiving one under IN PROGRESS would otherwise
+  // take it, and the focus on it, off the page before a mistake could be undone.
   const [inView, setInView] = useState<ReadonlySet<string>>(new Set())
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [merging, setMerging] = useState<string[] | null>(null)
@@ -88,11 +86,6 @@ export function OrganizeProjects() {
 
   return (
     <div className="max-w-[64rem] space-y-6">
-      <p className="text-dim text-sm leading-[1.7] text-pretty">
-        The public site doesn&rsquo;t use this page yet. What you set here takes effect when the
-        new project pages go live.
-      </p>
-
       {done && (
         <p ref={doneRef} role="status" tabIndex={-1} className="text-primary text-sm outline-none">
           {done.title} is one project now.

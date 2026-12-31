@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SessionProvider } from '../../lib/auth/auth'
 import { ProjectDocsPage } from './ProjectDocsPage'
 import type { ApiProjectDetail, ApiProjectDocument } from '../../lib/api/api'
 import { stubFetch, stubFetchStatus } from '../../test/stubFetch'
@@ -29,9 +30,7 @@ const project = (documents: ApiProjectDocument[]): ApiProjectDetail => ({
   title: 'Project S.T.O.R.M.',
   summary: null,
   description: null,
-  season: null,
-  termYear: 2035,
-  termSeason: 'FALL',
+  semesters: [{ termYear: 2035, termSeason: 'FALL' }],
   competition: null,
   status: 'IN_PROGRESS',
   coverUrl: null,
@@ -42,23 +41,25 @@ const project = (documents: ApiProjectDocument[]): ApiProjectDetail => ({
   galleryHeading: null,
   resourcesHeading: null,
   teamHeading: null,
-  featured: false,
   startedAt: null,
   completedAt: null,
   members: [],
   images: [],
   links: [],
   documents,
+  history: [],
 })
 
 /** The page under its real route, so `useParams` and `?doc=` both work. */
 function show(at = '/projects/project-storm/docs') {
   return render(
-    <MemoryRouter initialEntries={[at]}>
-      <Routes>
-        <Route path="/projects/:slug/docs" element={<ProjectDocsPage />} />
-      </Routes>
-    </MemoryRouter>,
+    <SessionProvider>
+      <MemoryRouter initialEntries={[at]}>
+        <Routes>
+          <Route path="/projects/:slug/docs" element={<ProjectDocsPage />} />
+        </Routes>
+      </MemoryRouter>
+    </SessionProvider>,
   )
 }
 
@@ -71,6 +72,7 @@ describe('ProjectDocsPage', () => {
     vi.stubGlobal(
       'fetch',
       stubFetch({
+        '/auth/me': { user: null },
         '/projects/project-storm': project([
           document(),
           document({ id: 'd2', title: 'Test plan', fileName: 'test-plan.pdf' }),
@@ -90,10 +92,42 @@ describe('ProjectDocsPage', () => {
     ).toBe('iframe')
   })
 
+  it('lists what earlier semesters published, saying which', async () => {
+    vi.stubGlobal(
+      'fetch',
+      stubFetch({
+        '/auth/me': { user: null },
+        '/projects/project-storm': {
+          ...project([document()]),
+          history: [
+            {
+              termYear: 2034,
+              termSeason: 'SPRING',
+              current: false,
+              update: null,
+              results: null,
+              people: [],
+              writeUp: null,
+              cover: null,
+              links: [],
+              documents: [document({ id: 'd9', title: 'First design' })],
+            },
+          ],
+        },
+      }),
+    )
+
+    show('/projects/project-storm/docs?doc=d9')
+
+    expect(await screen.findByTitle('First design')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /First design.*Spring 2034/ })).toBeInTheDocument()
+  })
+
   it('opens the document named in the query string', async () => {
     vi.stubGlobal(
       'fetch',
       stubFetch({
+        '/auth/me': { user: null },
         '/projects/project-storm': project([
           document(),
           document({ id: 'd2', title: 'Test plan', fileName: 'test-plan.pdf' }),
@@ -111,7 +145,7 @@ describe('ProjectDocsPage', () => {
   it('falls back to the first when the query names something withdrawn', async () => {
     vi.stubGlobal(
       'fetch',
-      stubFetch({ '/projects/project-storm': project([document()]) }),
+      stubFetch({ '/auth/me': { user: null }, '/projects/project-storm': project([document()]) }),
     )
 
     show('/projects/project-storm/docs?doc=gone')
@@ -123,6 +157,7 @@ describe('ProjectDocsPage', () => {
     vi.stubGlobal(
       'fetch',
       stubFetch({
+        '/auth/me': { user: null },
         '/projects/project-storm': project([
           document(),
           document({ id: 'd2', title: 'Test plan', fileName: 'test-plan.pdf' }),
@@ -144,6 +179,7 @@ describe('ProjectDocsPage', () => {
     vi.stubGlobal(
       'fetch',
       stubFetch({
+        '/auth/me': { user: null },
         '/projects/project-storm': project([
           document({ title: 'Handover', fileName: 'handover.docx' }),
         ]),
@@ -173,7 +209,7 @@ describe('ProjectDocsPage', () => {
   it('separates opening from saving, and asks the server for the download', async () => {
     vi.stubGlobal(
       'fetch',
-      stubFetch({ '/projects/project-storm': project([document()]) }),
+      stubFetch({ '/auth/me': { user: null }, '/projects/project-storm': project([document()]) }),
     )
 
     show()
@@ -196,7 +232,7 @@ describe('ProjectDocsPage', () => {
   it('asks the viewer to fit the page to the frame', async () => {
     vi.stubGlobal(
       'fetch',
-      stubFetch({ '/projects/project-storm': project([document()]) }),
+      stubFetch({ '/auth/me': { user: null }, '/projects/project-storm': project([document()]) }),
     )
 
     show()
@@ -210,7 +246,7 @@ describe('ProjectDocsPage', () => {
   it('says where the file is when a browser will not preview it', async () => {
     vi.stubGlobal(
       'fetch',
-      stubFetch({ '/projects/project-storm': project([document()]) }),
+      stubFetch({ '/auth/me': { user: null }, '/projects/project-storm': project([document()]) }),
     )
 
     show()
@@ -221,7 +257,7 @@ describe('ProjectDocsPage', () => {
   it('prints one date until the file has actually been replaced', async () => {
     vi.stubGlobal(
       'fetch',
-      stubFetch({ '/projects/project-storm': project([document()]) }),
+      stubFetch({ '/auth/me': { user: null }, '/projects/project-storm': project([document()]) }),
     )
 
     show()
@@ -234,6 +270,7 @@ describe('ProjectDocsPage', () => {
     vi.stubGlobal(
       'fetch',
       stubFetch({
+        '/auth/me': { user: null },
         '/projects/project-storm': project([
           document({ updatedAt: '2035-11-02T00:00:00.000Z' }),
         ]),
@@ -248,7 +285,7 @@ describe('ProjectDocsPage', () => {
   it('says so when a project has published nothing', async () => {
     vi.stubGlobal(
       'fetch',
-      stubFetch({ '/projects/project-storm': project([]) }),
+      stubFetch({ '/auth/me': { user: null }, '/projects/project-storm': project([]) }),
     )
 
     show()

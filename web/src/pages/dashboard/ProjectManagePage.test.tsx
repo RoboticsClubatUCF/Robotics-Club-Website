@@ -39,9 +39,10 @@ const project: ApiManagedProject = {
   slug: 'rover',
   title: 'Rover',
   summary: null,
-  season: null,
   termYear: 2035,
   termSeason: 'FALL',
+  hidden: false,
+  meetingsCarried: false,
   competition: null,
   status: 'IN_PROGRESS',
   coverUrl: null,
@@ -52,7 +53,6 @@ const project: ApiManagedProject = {
   galleryHeading: null,
   resourcesHeading: null,
   teamHeading: null,
-  featured: false,
   startedAt: null,
   completedAt: null,
   meetingRepeat: null,
@@ -145,13 +145,14 @@ const stubDesk = (discordRoleId: string | null = null) =>
 const renderPage = (
   fetchMock: ReturnType<typeof stubDesk>,
   part: ManagePart = 'members',
+  role: UserRole = 'MEMBER',
 ) => {
   vi.stubGlobal('fetch', fetchMock)
 
   return render(
     <MemoryRouter initialEntries={['/rover']}>
       <Routes>
-        <Route element={<Outlet context={context()} />}>
+        <Route element={<Outlet context={context(role)} />}>
           <Route path="/:slug" element={<ProjectManagePage part={part} />} />
         </Route>
       </Routes>
@@ -662,8 +663,8 @@ describe('a project lead editing teams', () => {
  * weight the page gives REMOVE on a single member. It's drawn as the destructive panel it is now.
  */
 describe('deleting a project', () => {
-  const openPage = async () => {
-    renderPage(stubDesk(), 'settings')
+  const openPage = async (role: UserRole = 'OFFICER') => {
+    renderPage(stubDesk(), 'settings', role)
     await screen.findByText('DISCORD ROLE')
   }
 
@@ -675,22 +676,20 @@ describe('deleting a project', () => {
     expect(screen.getByText(/cannot be undone/i)).toBeInTheDocument()
   })
 
-  /* Named one by one rather than summarised: a lead is entitled to delete all
-     of this and is not entitled to be surprised by it. The files are the line
-     that matters — those bytes have no other copy. */
-  it('names what goes with it, the files included', async () => {
+  /* Named one by one rather than summarised, or somebody is surprised by it. The files are a
+     line that matters, since those bytes have no other copy, and so is every semester before. */
+  it('names what goes with it, the files and the history included', async () => {
     await openPage()
 
     expect(screen.getByText(/its roster and its teams/i)).toBeInTheDocument()
     expect(screen.getByText(/every event it has scheduled/i)).toBeInTheDocument()
     expect(screen.getByText(/keeps no\s+other copy of those files/i)).toBeInTheDocument()
+    expect(screen.getByText(/every semester before this one/i)).toBeInTheDocument()
   })
 
-  /** The way out for the common case, which is a build that has simply ended. */
-  it('says a finished build needs no deleting', async () => {
+  it('sends a build that has simply ended to the archive instead', async () => {
     await openPage()
-
-    expect(screen.getByText(/moves to past projects when its semester ends/i)).toBeInTheDocument()
+    expect(screen.getByText(/simply over, archive it instead/i)).toBeInTheDocument()
   })
 
   it('says the confirmation is coming before the press', async () => {
@@ -699,6 +698,116 @@ describe('deleting a project', () => {
     expect(
       screen.getByText(/asked to type the project’s name/i),
     ).toBeInTheDocument()
+  })
+
+  it('isn’t offered to a lead', async () => {
+    await openPage('MEMBER')
+    expect(screen.queryByRole('button', { name: 'DELETE THIS PROJECT' })).toBeNull()
+  })
+})
+
+describe('archiving a project', () => {
+  /** A desk whose project changes with each PATCH, the way the server's does. */
+  const desk = (status: 'IN_PROGRESS' | 'ARCHIVED' = 'IN_PROGRESS') => {
+    let now = { ...project, status } as ApiManagedProject
+    return vi.fn((input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        now = { ...now, ...(JSON.parse(init.body as string) as Partial<ApiManagedProject>) }
+        return json(now)
+      }
+      return json(
+        urlOf(input).includes('/team') ? { project: now, teams: [], members: [] } : [],
+      )
+    })
+  }
+  const patches = (fetch: ReturnType<typeof desk>) =>
+    fetch.mock.calls.flatMap(([, init]) =>
+      init?.method === 'PATCH' ? [JSON.parse(init.body as string) as unknown] : [],
+    )
+
+  it('lets a lead archive, after saying what it does', async () => {
+    const fetch = desk()
+    renderPage(fetch, 'settings')
+    fireEvent.click(await screen.findByRole('button', { name: 'ARCHIVE' }))
+
+    expect(screen.getByRole('dialog', { name: 'Archive Rover?' })).toHaveTextContent(
+      'Only an officer can bring it back.',
+    )
+    expect(patches(fetch)).toEqual([])
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'ARCHIVE IT' }))
+    })
+
+    expect(patches(fetch)).toEqual([{ status: 'ARCHIVED' }])
+    expect(await screen.findByText('An officer can bring it back.')).toBeInTheDocument()
+    expect(screen.getByText('Archived.')).toHaveFocus()
+    expect(screen.queryByRole('button', { name: 'BRING IT BACK' })).toBeNull()
+  })
+
+  it('lets an officer bring it back', async () => {
+    const fetch = desk('ARCHIVED')
+    renderPage(fetch, 'settings', 'OFFICER')
+    const restore = await screen.findByRole('button', { name: 'BRING IT BACK' })
+    await act(async () => {
+      fireEvent.click(restore)
+    })
+
+    expect(patches(fetch)).toEqual([{ status: 'IN_PROGRESS' }])
+    expect(screen.getByText('It’s running again.')).toHaveFocus()
+  })
+})
+
+describe('an archived project’s meetings', () => {
+  it('says there are none, and offers no schedule to save', async () => {
+    const fetch = vi.fn((input: string | URL | Request, _init?: RequestInit) =>
+      json(
+        urlOf(input).includes('/team')
+          ? { project: { ...project, status: 'ARCHIVED' }, teams: [], members: [] }
+          : [],
+      ),
+    )
+    renderPage(fetch, 'meetings')
+    expect(await screen.findByText(/archived, so it isn’t meeting/)).toBeInTheDocument()
+    expect(screen.queryByText('MEETING SCHEDULE')).toBeNull()
+  })
+})
+
+describe('meeting times from last semester', () => {
+  it('asks the lead to keep them, and shows no meetings until then', async () => {
+    let carried = true
+    const fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+      const url = urlOf(input)
+      if (init?.method === 'POST') carried = false
+      if (url.includes('/team')) {
+        return json({
+          project: {
+            ...project,
+            meetingRepeat: 'WEEKLY',
+            meetingWeekdays: [2],
+            meetingStartTime: '18:00',
+            meetingEndTime: '20:00',
+            meetingsCarried: carried,
+          },
+          teams: [],
+          members: [],
+        })
+      }
+      return json([])
+    })
+    renderPage(fetch, 'meetings')
+
+    const keep = await screen.findByRole('button', { name: 'KEEP THESE TIMES' })
+    expect(screen.queryByText('UPCOMING MEETINGS')).toBeNull()
+    await act(async () => {
+      fireEvent.click(keep)
+    })
+
+    const kept = fetch.mock.calls.find(([, init]) => init?.method === 'POST')
+    expect(urlOf(kept![0])).toContain(`/projects/${project.id}/meetings/keep`)
+    expect(screen.queryByRole('button', { name: 'KEEP THESE TIMES' })).toBeNull()
+    expect(await screen.findByText('UPCOMING MEETINGS')).toBeInTheDocument()
+    // Said where the button was, and the focus with it.
+    expect(screen.getByText(/^Kept\./)).toHaveFocus()
   })
 })
 

@@ -84,11 +84,12 @@ const myProject = (over: Partial<ApiMyProject> = {}): ApiMyProject => ({
     slug: 'rover',
     title: 'Rover',
     summary: null,
-    season: null,
     // Every project carries the term it is built for, and the dashboard
     // splits on it. Pinned rather than left to today's date.
     termYear: 2035,
     termSeason: 'FALL',
+    hidden: false,
+    meetingsCarried: false,
     competition: null,
     status: 'IN_PROGRESS',
     coverUrl: null,
@@ -99,7 +100,6 @@ const myProject = (over: Partial<ApiMyProject> = {}): ApiMyProject => ({
     galleryHeading: null,
     resourcesHeading: null,
     teamHeading: null,
-    featured: false,
     startedAt: null,
     completedAt: null,
     meetingRepeat: null,
@@ -424,9 +424,9 @@ describe('DashboardLayout', () => {
 
   /**
    * A group with nothing under it reads as a list that failed to load, so the
-   * gap between terms says what it is.
+   * gap says what it is.
    */
-  it('says so when nothing is running this term', async () => {
+  it('says so when every project somebody is on is archived', async () => {
     vi.stubGlobal(
       'fetch',
       stubFetch({
@@ -438,29 +438,8 @@ describe('DashboardLayout', () => {
 
     renderDashboard()
 
-    expect(await screen.findByText('Nothing this semester yet.')).toBeInTheDocument()
+    expect(await screen.findByText('None right now.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'PAST PROJECTS' })).toBeInTheDocument()
-  })
-
-  /**
-   * And no PAST PROJECTS row for somebody who has nothing behind them — the
-   * group is hidden entirely, the way it always has been for a newcomer, and
-   * the overview carries the prompt to join one.
-   */
-  it('offers no past-projects row to somebody with no past', async () => {
-    vi.stubGlobal(
-      'fetch',
-      stubFetch({
-        '/auth/me': { user: user() },
-        '/dues/status': duesStatus(),
-        '/me/projects': [myProject()],
-      }),
-    )
-
-    renderDashboard()
-
-    await screen.findByRole('link', { name: 'ROVER' })
-    expect(screen.queryByRole('link', { name: 'PAST PROJECTS' })).not.toBeInTheDocument()
   })
 })
 
