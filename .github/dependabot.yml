@@ -14,6 +14,11 @@ updates:
       day: monday
     cooldown:
       default-days: 3
+    ignore:
+      # Vitest 5.1 can't read jsdom 31.3's Blobs, which fails the upload tests.
+      # Drop this and the ~31.2 hold in web/package.json once a release can.
+      - dependency-name: jsdom
+        versions: ['>=31.3.0']
     groups:
       minor-and-patch:
         patterns: ['*']
