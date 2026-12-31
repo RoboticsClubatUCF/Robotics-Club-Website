@@ -19,11 +19,7 @@ const project = (over: Partial<ApiCardProject> = {}): ApiCardProject => ({
   // one: the migration that added the cover seeded them from each project's own
   // first paragraph, because the column had never once been filled in by hand.
   summary: 'Research, design, build and test a Mars rover.',
-  season: 'June 2026',
-  // Every project carries the term it is built for, and this page splits on
-  // it. Pinned rather than left to today's date.
-  termYear: 2035,
-  termSeason: 'FALL',
+  semesters: [{ termYear: 2035, termSeason: 'FALL' }],
   competition: 'UNIVERSITY ROVER CHALLENGE',
   status: 'IN_PROGRESS',
   coverUrl: null,
@@ -34,7 +30,6 @@ const project = (over: Partial<ApiCardProject> = {}): ApiCardProject => ({
   galleryHeading: null,
   resourcesHeading: null,
   teamHeading: null,
-  featured: true,
   startedAt: null,
   completedAt: null,
   images: [],
@@ -47,8 +42,8 @@ const project = (over: Partial<ApiCardProject> = {}): ApiCardProject => ({
  * differs. A key of `/projects` would answer both with whichever was declared
  * first, which is the failure this page exists to avoid.
  */
-const CURRENT = 'term=current'
-const ARCHIVE = 'term=other'
+const CURRENT = 'status=IN_PROGRESS'
+const ARCHIVE = 'status=ARCHIVED'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -77,7 +72,7 @@ const showPast = () => {
 }
 
 describe('ProjectsSection', () => {
-  it('renders a card per current project, with its competition and label', async () => {
+  it('renders a card per running project, with its competition and how long it has run', async () => {
     vi.stubGlobal(
       'fetch',
       stubFetch({
@@ -88,7 +83,10 @@ describe('ProjectsSection', () => {
             slug: 'pep26',
             title: 'PEP26',
             competition: 'PROMOTION OF ELECTRIC PROPULSION',
-            season: 'Apr 2026',
+            semesters: [
+              { termYear: 2035, termSeason: 'FALL' },
+              { termYear: 2034, termSeason: 'SPRING' },
+            ],
           }),
         ],
       }),
@@ -98,18 +96,16 @@ describe('ProjectsSection', () => {
 
     expect(await screen.findByText('Project S.T.O.R.M.')).toBeInTheDocument()
     expect(screen.getByText('UNIVERSITY ROVER CHALLENGE')).toBeInTheDocument()
-    expect(screen.getByText('June 2026')).toBeInTheDocument()
+    expect(screen.getByText('Fall 2035')).toBeInTheDocument()
+    expect(screen.getByText('Spring 2034 – Fall 2035')).toBeInTheDocument()
     expect(screen.getByText('PEP26')).toBeInTheDocument()
     expect(
       screen.getByText('PROMOTION OF ELECTRIC PROPULSION'),
     ).toBeInTheDocument()
   })
 
-  /**
-   * The whole point of the change: the page is one term, and the term is named
-   * rather than left for the reader to work out from the season labels.
-   */
-  it('asks for the current term only, with its pictures, and says which term', async () => {
+  /** By status and never by date, or the page would be empty between semesters. */
+  it('asks for what is running only, with its pictures', async () => {
     const fetchStub = stubFetch({ [CURRENT]: [project()] })
     vi.stubGlobal('fetch', fetchStub)
 
@@ -117,15 +113,13 @@ describe('ProjectsSection', () => {
     await screen.findByText('Project S.T.O.R.M.')
 
     const url = urlOf(fetchStub.mock.calls[0]![0])
-    expect(url).toContain('term=current')
+    expect(url).toContain('status=IN_PROGRESS')
     // One picture per project, not the whole gallery — a card is a still now.
     expect(url).toContain('cover=true')
     expect(url).not.toContain('images=true')
     // And no write-up: the card prints the summary and nothing else.
     expect(url).not.toContain('description=true')
     expect(url).toContain('limit=100')
-
-    expect(screen.getByText('Fall 2035')).toBeInTheDocument()
   })
 
   /**
@@ -186,14 +180,6 @@ describe('ProjectsSection', () => {
     const shown = covers(container)
     expect(shown).toHaveLength(1)
     expect(shown[0]).toHaveAttribute('src', 'https://example.test/chosen.png')
-  })
-
-  it('holds the term line while the list loads', () => {
-    vi.stubGlobal('fetch', stubFetchPending())
-
-    const { container } = renderSection()
-
-    expect(container.querySelector('p.invisible[aria-hidden="true"]')).toBeInTheDocument()
   })
 
   // jsdom has no layout, so this pins the clip that keeps a scaled cover off the title.
@@ -279,7 +265,7 @@ describe('ProjectsSection', () => {
     await screen.findByText(/nothing here yet/i)
 
     const url = urlOf(fetchStub.mock.calls[1]![0])
-    expect(url).toContain('term=other')
+    expect(url).toContain('status=ARCHIVED')
     expect(url).not.toContain('description=true')
     expect(url).not.toContain('cover=true')
     expect(url).not.toContain('images=true')
@@ -310,15 +296,10 @@ describe('ProjectsSection', () => {
 
     showPast()
     expect(await screen.findByText('Rover 24')).toBeInTheDocument()
-    expect(urlOf(fetchStub.mock.calls[1]![0])).toContain('term=other')
+    expect(urlOf(fetchStub.mock.calls[1]![0])).toContain('status=ARCHIVED')
   })
 
-  /**
-   * The archive's right-hand column prints the term, not the free-text season:
-   * the same build three years running is three rows with one title, and the
-   * term is the only thing that tells them apart.
-   */
-  it('labels an archived row by its term', async () => {
+  it('labels an archived row by the semesters it ran', async () => {
     vi.stubGlobal(
       'fetch',
       stubFetch({
@@ -328,9 +309,10 @@ describe('ProjectsSection', () => {
             id: 'old',
             slug: 'rover-24',
             title: 'Rover 24',
-            season: 'Season-long',
-            termYear: 2024,
-            termSeason: 'SPRING',
+            semesters: [
+              { termYear: 2024, termSeason: 'SPRING' },
+              { termYear: 2023, termSeason: 'FALL' },
+            ],
           }),
         ],
       }),
@@ -339,8 +321,7 @@ describe('ProjectsSection', () => {
     renderSection()
     showPast()
 
-    expect(await screen.findByText('Spring 2024')).toBeInTheDocument()
-    expect(screen.queryByText('Season-long')).not.toBeInTheDocument()
+    expect(await screen.findByText('Fall 2023 – Spring 2024')).toBeInTheDocument()
   })
 
   it('hides the archive again on a second press', async () => {
@@ -358,7 +339,11 @@ describe('ProjectsSection', () => {
     showPast()
     await screen.findByText('Rover 24')
 
-    fireEvent.click(screen.getByRole('button', { name: /hide past projects/i }))
+    const toggle = screen.getByRole('button', { name: /hide past projects/i })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(toggle)
+    // The same button, so whoever pressed it from the keyboard is still on it.
+    expect(toggle).toHaveTextContent('SHOW PAST PROJECTS')
     expect(screen.queryByText('Rover 24')).not.toBeInTheDocument()
   })
 
@@ -375,20 +360,17 @@ describe('ProjectsSection', () => {
       screen.queryByText('UNIVERSITY ROVER CHALLENGE'),
     ).not.toBeInTheDocument()
     // The card itself still renders — a missing tag is not a missing project.
-    expect(screen.getByText('June 2026')).toBeInTheDocument()
+    expect(screen.getByText('Fall 2035')).toBeInTheDocument()
   })
 
-  /**
-   * An empty term is a real state — the week before a semester starts — and it
-   * has to point at the archive rather than reading as a broken page.
-   */
-  it('says so when nothing is running this semester', async () => {
+  /** It has to point at the archive rather than read as a broken page. */
+  it('says so when nothing is running', async () => {
     vi.stubGlobal('fetch', stubFetch({ [CURRENT]: [] }))
 
     renderSection()
 
     expect(
-      await screen.findByText(/nothing is running this semester yet/i),
+      await screen.findByText(/nothing is running right now/i),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: /show past projects/i }),
@@ -399,13 +381,11 @@ describe('ProjectsSection', () => {
     vi.stubGlobal('fetch', stubFetchNetworkError())
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 
-    const { container } = renderSection()
+    renderSection()
 
     expect(
       await screen.findByText(/couldn't load the projects/i),
     ).toBeInTheDocument()
-    // The held term line goes once there's no term coming.
-    expect(container.querySelector('p.invisible')).not.toBeInTheDocument()
     consoleError.mockRestore()
   })
 

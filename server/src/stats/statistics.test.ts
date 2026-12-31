@@ -323,6 +323,32 @@ describe('the new figures', () => {
     expect(is.idle! - was.idle!).toBe(-1)
   })
 
+  it('counts the people filed on a past semester, account or no account', async () => {
+    const now = new Date()
+    const last = (await termWindows(now)).at(-2)!
+    const at = async () => (await statistics(now)).activity.terms.at(-2)!
+    const before = await at()
+
+    await prisma.project.create({
+      data: {
+        slug: `${PREFIX}filed`,
+        title: `${PREFIX}Filed`,
+        ...(await term(now)),
+        semesters: {
+          create: {
+            termYear: last.year,
+            termSeason: last.season,
+            people: { create: [{ name: 'Filed One', userId: memberId }, { name: 'Filed Two' }] },
+          },
+        },
+      },
+    })
+
+    const after = await at()
+    expect(after.projects - before.projects).toBe(1)
+    expect(after.projectSeats - before.projectSeats).toBe(2)
+  })
+
   it('records a visit from GET /api/auth/me', async () => {
     const response = await app.request('/api/auth/me', { headers: { cookie: officerCookie } })
     expect(response.status).toBe(200)

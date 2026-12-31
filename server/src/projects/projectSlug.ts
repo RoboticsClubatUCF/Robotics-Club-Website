@@ -1,3 +1,4 @@
+import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { prisma } from '../core/db.js'
 import type { Prisma } from '../generated/prisma/client.js'
@@ -25,17 +26,52 @@ export const slugOf = (title: string) =>
     .replace(/^-+|-+$/g, '')
 
 /**
- * Whether another project has this address, or is due to take it once the merged projects go
- * live. `except` is the rows that are becoming one project, whose addresses are all its own.
+ * Whether another project has this address, or used to: an old one still leads to its project.
+ * `except` is the rows that make up one project, whose addresses are all its own.
  */
 export async function slugTaken(
   slug: string,
   except: string[] = [],
   db: Prisma.TransactionClient = prisma,
 ): Promise<boolean> {
-  const holder = await db.project.findFirst({
-    where: { OR: [{ slug }, { newSlug: slug }], id: { notIn: except } },
-    select: { id: true },
-  })
-  return holder !== null
+  const [holder, former] = await Promise.all([
+    db.project.findFirst({ where: { slug, id: { notIn: except } }, select: { id: true } }),
+    db.projectAddress.findFirst({
+      where: { slug, projectId: { notIn: except } },
+      select: { slug: true },
+    }),
+  ])
+  return holder !== null || former !== null
+}
+
+/**
+ * Moves a project to another address, keeping the old one working. `family` is its own id and
+ * those of the rows merged into it.
+ */
+export async function moveAddress(
+  tx: Prisma.TransactionClient,
+  project: { id: string; slug: string },
+  slug: string,
+  family: string[],
+) {
+  if (slug === project.slug) return
+
+  if (await slugTaken(slug, family, tx)) {
+    throw new HTTPException(409, { message: 'Another project has that address.' })
+  }
+
+  // One of its own rows has it, and two rows can't, so they swap. The old address goes on
+  // finding the project through that row.
+  const row = await tx.project.findUnique({ where: { slug }, select: { id: true } })
+  if (row) {
+    await tx.project.update({ where: { id: row.id }, data: { slug: `moving-${row.id}` } })
+    await tx.project.update({ where: { id: project.id }, data: { slug } })
+    await tx.project.update({ where: { id: row.id }, data: { slug: project.slug } })
+    return
+  }
+
+  // It may be going back to an address it had before.
+  await tx.projectAddress.deleteMany({ where: { slug } })
+  await tx.projectAddress.create({ data: { slug: project.slug, projectId: project.id } })
+  await tx.project.update({ where: { id: project.id }, data: { slug } })
 }

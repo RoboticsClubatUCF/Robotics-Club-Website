@@ -66,10 +66,9 @@ export function DashboardRail({
   const [open, setOpen] = useState(false)
   const location = useLocation()
   const mine = projects.status === 'ready' ? projects.data : []
-  // The context carries every membership because a past project's pages still have to
-  // resolve. The rail only wants the ones running now.
-  const thisTerm = mine.filter(({ current }) => current)
-  const before = mine.filter(({ current }) => !current)
+  // The context carries archived projects too, since their pages still have to resolve. The
+  // rail only wants the ones running now.
+  const running = mine.filter(({ current }) => current)
   const officer = isOfficer(user.role)
   // EVENTS is the one `/ MANAGE` row a non-officer gets. It reads the membership rows, the
   // same permission `requireEventManager` grants on the server, never a global label.
@@ -176,10 +175,12 @@ export function DashboardRail({
             )}
           </div>
 
-          {mine.length > 0 && (
+          {/* With none too: a new semester takes most people off everything, and what they were
+              on is still theirs to look up. */}
+          {projects.status === 'ready' && (
             <div className="border-rule mt-5 border-t pt-5">
               <p className={groupLabelClass}>/ MY PROJECTS</p>
-              {thisTerm.map(({ project, rank }) => {
+              {running.map(({ project, rank }) => {
                 const label = project.title.toUpperCase()
                 const page = `/dashboard/projects/${project.slug}`
 
@@ -212,19 +213,16 @@ export function DashboardRail({
                 )
               })}
 
-              {/* Somebody with projects, none of them this term. A group that appears
-                  empty reads as a list that failed to load. */}
-              {thisTerm.length === 0 && (
+              {/* A group that appears empty reads as a list that failed to load. */}
+              {running.length === 0 && (
                 <p className="text-faint px-5 pb-1 text-[12px] leading-[1.5] text-pretty">
-                  Nothing this semester yet.
+                  None right now.
                 </p>
               )}
 
-              {before.length > 0 && (
-                <NavLink to="/dashboard/projects/past" className={linkClass}>
-                  PAST PROJECTS
-                </NavLink>
-              )}
+              <NavLink to="/dashboard/projects/past" className={linkClass}>
+                PAST PROJECTS
+              </NavLink>
             </div>
           )}
 

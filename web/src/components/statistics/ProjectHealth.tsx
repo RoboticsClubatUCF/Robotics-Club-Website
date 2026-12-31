@@ -6,7 +6,7 @@ import { InfoTip } from '../shared/InfoTip'
 import { sectionLabel } from './statsChrome'
 
 /**
- * This semester's projects with what shows each is alive, the ones that need a look first. A
+ * The running projects with what shows each is alive, the ones that need a look first. A
  * project's name opens its manage page. What's wrong sits under the name, in the column that
  * stays put, so a phone shows it without scrolling the table.
  */
@@ -20,14 +20,14 @@ export function ProjectHealth({ projects }: { projects: ApiProjectHealth[] }) {
   return (
     <section aria-labelledby={id} className="mb-8 max-w-[64rem]">
       <h2 id={id} className={sectionLabel}>
-        THIS SEMESTER&rsquo;S PROJECTS
-        <InfoTip label="About this semester's projects">
+        RUNNING PROJECTS
+        <InfoTip label="About running projects">
           From the start of the semester to today. Meetings are the ones its schedule held, cancelled
           ones left out. Members includes the leads.
         </InfoTip>
       </h2>
       {rows.length === 0 ? (
-        <p className="text-dim text-[13px]">No projects this semester.</p>
+        <p className="text-dim text-[13px]">No projects are running.</p>
       ) : (
         <div className="border-rule overflow-x-auto border">
           <table className="table-sm table w-full text-[13px]">

@@ -31,6 +31,7 @@ import { openproject } from './routes/webhooks/openproject.js'
 import { print } from './routes/member/print.js'
 import { printDrafts } from './routes/member/printDrafts.js'
 import { printCredit } from './routes/member/printCredit.js'
+import { projectHistory } from './routes/projects/projectHistory.js'
 import { projectManage } from './routes/projects/projectManage.js'
 import { signup } from './routes/account/signup.js'
 import { slicerProfiles } from './routes/officer/slicerProfiles.js'
@@ -147,6 +148,7 @@ app.route('/api/dues', dues)
 app.route('/api/me', me)
 // Before `projectManage`, which also answers under `/api/projects/:id`.
 app.route('/api/projects/:projectId/google-calendars', projectCalendars)
+app.route('/api', projectHistory)
 app.route('/api', projectManage)
 app.route('/api/events', eventManage)
 // Before `/api/officer`, because it owns a path underneath it and Hono answers with the
@@ -169,7 +171,7 @@ app.route('/api/officer/about', aboutPage)
 app.route('/api/officer/sponsors', sponsorsAdmin)
 // And once more. The past officers list on `/officers`, kept by hand.
 app.route('/api/officer/past-officers', pastOfficers)
-// The projects desk's ORGANIZE page: merging, archiving and hiding projects, and their history.
+// The projects desk's ORGANIZE page: merging, archiving and hiding projects.
 app.route('/api/officer/organize', organize)
 // And the printers, processes and filaments the slicer offers, which the worker resolves.
 app.route('/api/officer/slicer-profiles', slicerProfiles)

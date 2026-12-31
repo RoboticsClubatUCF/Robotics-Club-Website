@@ -182,23 +182,34 @@ export async function mayHandlePrintFiles(user: SessionUser): Promise<boolean> {
  * own projects, so the queue shows them those.
  */
 export async function ledProjectIds(userId: string): Promise<string[]> {
-  const rows = await prisma.projectMember.findMany({
-    where: { userId, rank: ProjectMemberRank.PROJECT_LEAD },
-    select: { projectId: true },
+  const led = { some: { userId, rank: ProjectMemberRank.PROJECT_LEAD } }
+  // With the rows merged into them, where last semester's prints still are.
+  const rows = await prisma.project.findMany({
+    where: { OR: [{ mergedIntoId: null, members: led }, { mergedInto: { members: led } }] },
+    select: { id: true },
   })
-  return rows.map((row) => row.projectId)
+  return rows.map((row) => row.id)
 }
 
 /**
  * One person's standing on one project, or null for a stranger. Also null for a project
  * that doesn't exist — callers that need to tell those apart fetch the project first,
  * and mostly they already have.
+ *
+ * A row merged into a newer one is an earlier semester of it, so the answer there is their
+ * standing on the project as it is now. Reading the row's own roster would leave whoever led a
+ * build in 2023 still able to edit its events.
  */
-export function membershipOf(userId: string, projectId: string) {
-  return prisma.projectMember.findUnique({
-    where: { projectId_userId: { projectId, userId } },
+export async function membershipOf(userId: string, projectId: string) {
+  const members = {
+    where: { userId },
     select: { rank: true, teamId: true },
+  } as const
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: { members, mergedInto: { select: { members } } },
   })
+  return (project?.mergedInto ?? project)?.members[0] ?? null
 }
 
 export async function requireProjectMember(

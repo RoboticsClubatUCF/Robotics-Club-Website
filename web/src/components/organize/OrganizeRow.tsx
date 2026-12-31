@@ -4,6 +4,7 @@ import type {
   ApiOrganizedProject,
   ApiOrganizer,
   ApiProjectTerm,
+  ProjectStatus,
 } from '../../lib/api/api'
 import { rangeOf, spanOf } from '../../lib/projects/semesters'
 import { useSectionStatus } from '../../lib/useSectionStatus'
@@ -37,7 +38,7 @@ export function OrganizeRow({
   const { message, busy, run } = useSectionStatus()
 
   // Ignored while busy rather than disabled: disabling the control in use drops its focus.
-  const decide = (change: { archived?: boolean; hidden?: boolean; pinned?: boolean }) => {
+  const decide = (change: { status?: ProjectStatus; hidden?: boolean; pinned?: boolean }) => {
     if (busy) return
     void run(async () => {
       onList(await patchJson<ApiOrganizer>(`/officer/organize/${project.id}`, change))
@@ -46,8 +47,6 @@ export function OrganizeRow({
 
   // Rows of one build share a title until they're merged, so the controls say which one.
   const name = `${project.title}, ${rangeOf(project.semesters)}`
-
-  const undecided = project.archived === null
 
   return (
     <li className="py-3">
@@ -75,22 +74,15 @@ export function OrganizeRow({
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           <select
             aria-label={`Status of ${name}`}
-            value={undecided ? '' : project.archived ? 'archived' : 'running'}
+            value={project.status}
             aria-disabled={busy}
-            className={`select bg-base-200 h-11 w-full text-[13px] wide:h-9 wide:w-44 ${
-              undecided ? 'border-primary text-primary' : 'border-rule'
-            }`}
+            className="select border-rule bg-base-200 h-11 w-full text-[13px] wide:h-9 wide:w-44"
             onChange={(event) => {
-              decide({ archived: event.target.value === 'archived' })
+              decide({ status: event.target.value as ProjectStatus })
             }}
           >
-            {undecided && (
-              <option value="" disabled>
-                Needs a decision
-              </option>
-            )}
-            <option value="running">In progress</option>
-            <option value="archived">Archived</option>
+            <option value="IN_PROGRESS">In progress</option>
+            <option value="ARCHIVED">Archived</option>
           </select>
 
           <button

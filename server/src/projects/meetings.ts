@@ -24,6 +24,7 @@ export const meetingProjectSelect = {
   title: true,
   termYear: true,
   termSeason: true,
+  meetingsCarried: true,
   meetingRepeat: true,
   meetingWeekdays: true,
   meetingInterval: true,
@@ -45,6 +46,7 @@ export interface MeetingProject {
   title: string
   termYear: number
   termSeason: Season
+  meetingsCarried: boolean
   meetingRepeat: MeetingRepeat | null
   meetingWeekdays: number[]
   meetingInterval: number
@@ -293,7 +295,8 @@ interface Rule {
 }
 
 function ruleOf(project: MeetingProject): Rule | null {
-  if (!project.meetingRepeat) return null
+  // Last semester's pattern doesn't print until the lead says it still holds.
+  if (!project.meetingRepeat || project.meetingsCarried) return null
 
   const start = readClock(project.meetingStartTime ?? '')
   const end = readClock(project.meetingEndTime ?? '')

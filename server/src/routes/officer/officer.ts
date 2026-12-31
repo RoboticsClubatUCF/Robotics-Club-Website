@@ -9,17 +9,14 @@ import {
   discordRoleField,
   pushRoles,
 } from '../../discord/discordRoles.js'
-import { copyIfStored } from '../../files/files.js'
 import { appointLead } from '../../projects/projectLead.js'
 import { slugField, slugTaken } from '../../projects/projectSlug.js'
 import {
   DuesPlan,
   LoanStatus,
-  MeetingRepeat,
   PrintProcess,
   PrintRequestStatus,
   ProjectMemberRank,
-  ProjectStatus,
   Season,
 } from '../../generated/prisma/enums.js'
 import type { Prisma } from '../../generated/prisma/client.js'
@@ -31,16 +28,9 @@ import {
   meetingFields,
   mergeSchedule,
   scheduleCreate,
-  scheduleOf,
   scheduleProblem,
   scheduleTermProblem,
 } from '../../projects/projectMeeting.js'
-import {
-  TERM_PAIRED,
-  termFields,
-  termFor,
-  termsAgree,
-} from '../../projects/projectTerm.js'
 import { rateLimit } from '../../core/rateLimit.js'
 import {
   SEASONS,
@@ -79,7 +69,6 @@ import { queueOrder, scope } from './printQueue.js'
  * The officer desk: club business rather than any one project's.
  *
  *   POST  /api/officer/projects                          -> create a project
- *   POST  /api/officer/projects/:id/duplicate            -> run it again next term
  *   PATCH /api/officer/projects/:id/members/:userId/rank -> appoint or demote a project lead
  *   GET   /api/officer/members?query=                    -> find a person, for the pickers
  *   POST  /api/officer/members/:id/membership            -> grant a term, no money involved
@@ -132,9 +121,7 @@ export const managedProjectSelect = {
   slug: true,
   title: true,
   summary: true,
-  season: true,
-  // Both, and they aren't the same idea: `season` is the label a lead types, this
-  // pair is what `currentTerm()` compares against.
+  // The semester it's on, which the roster and the meetings belong to.
   termYear: true,
   termSeason: true,
   competition: true,
@@ -149,7 +136,7 @@ export const managedProjectSelect = {
   galleryHeading: true,
   resourcesHeading: true,
   teamHeading: true,
-  featured: true,
+  hidden: true,
   startedAt: true,
   completedAt: true,
   meetingRepeat: true,
@@ -167,11 +154,12 @@ export const managedProjectSelect = {
   // Officer business rather than a lead's, and the dashboard prints it because
   // "why is my project not on the front page" is otherwise unanswerable.
   meetingsPublic: true,
+  // Last semester's schedule, waiting for the lead to say it still holds.
+  meetingsCarried: true,
   discordRoleId: true,
 } as const
 
-const createProject = z
-  .object({
+const createProject = z.object({
     slug: slugField,
     title: z.string().trim().min(1).max(160),
     /**
@@ -180,7 +168,6 @@ const createProject = z
      * the first thing anybody deciding whether to join sees.
      */
     summary: z.string().trim().min(1).max(500),
-    season: z.string().trim().max(40).optional(),
     competition: z.string().trim().max(160).optional(),
     /**
      * The write-up, accepted at creation because it can be: it's a column on the
@@ -192,7 +179,6 @@ const createProject = z
      * held in the draft and published after the create.
      */
     description: z.string().trim().max(20_000).optional(),
-    ...termFields,
     /**
      * Required, unlike everything else about a project that isn't its name.
      *
@@ -208,7 +194,6 @@ const createProject = z
     ...meetingFields,
     ...discordRoleField,
   })
-  .refine(termsAgree, TERM_PAIRED)
 
 officer.post(
   '/projects',
@@ -237,7 +222,8 @@ officer.post(
     // is not an error at Discord's API or in Postgres.
     await assertUsableRole(data.discordRoleId)
 
-    const term = await termFor(data)
+    const now = await currentTerm()
+    const term = { termYear: now.year, termSeason: now.season }
     const schedule = mergeSchedule(NO_SCHEDULE, data)
     const problem =
       scheduleProblem(schedule) ?? (await scheduleTermProblem(schedule, term))
@@ -249,173 +235,7 @@ officer.post(
         ...fields,
         ...scheduleCreate(schedule),
         ...term,
-        archived: false,
         semesters: { create: term },
-      },
-      select: managedProjectSelect,
-    })
-
-    return c.json(project, 201)
-  },
-)
-
-/**
- * Running last term's project again this term.
- *
- * The club's builds don't fit in a semester, and the dashboard asks every project
- * which term it belongs to — so a build that carries on is several rows, one per
- * term. This is how the next row gets made without retyping a write-up somebody
- * spent an afternoon on.
- *
- * The writing comes across; the people don't. Summary, write-up, competition,
- * repository, the meeting slot, the links and the gallery are copied. Members,
- * teams and events aren't: a new term is when people decide again, and a
- * copy that re-enrolled last spring's roster would put a project on the dashboard
- * of somebody who graduated.
- *
- * The copy starts `IN_PROGRESS` and unfeatured whatever the original became.
- * Duplicating an `ARCHIVED` project is how a build comes back, so inheriting the
- * status would break the one case this route is for.
- */
-const duplicateProject = z.object({
-  slug: slugField,
-  /** Defaults to the original's. Offered because "Knightmare" run twice is two rows
-      with one name, and some officers would rather say "Knightmare 2027". */
-  title: z.string().trim().min(1).max(160).optional(),
-  /** The free-text label, which almost always wants changing when the term does. */
-  season: z.string().trim().max(40).nullable().optional(),
-  ...termFields,
-  /** Defaults to the original's, unlike the term. The same build next semester is
-      the same crew in the same Discord channel, which is why the column carries no
-      unique index. */
-  ...discordRoleField,
-}).refine(termsAgree, TERM_PAIRED)
-
-officer.post(
-  '/projects/:id/duplicate',
-  originGuard,
-  requireAuth,
-  requireOfficer,
-  writes,
-  validate('json', duplicateProject),
-  async (c) => {
-    const { slug, title, season, discordRoleId, ...named } =
-      c.req.valid('json')
-
-    const source = await prisma.project.findUnique({
-      where: { id: c.req.param('id') },
-      select: {
-        title: true,
-        summary: true,
-        description: true,
-        season: true,
-        competition: true,
-        coverUrl: true,
-        // The framing travels with the cover, like a gallery picture's below.
-        // Copying the bytes and leaving these behind would recentre the one picture
-        // the copy shows on `/projects`.
-        coverFromGallery: true,
-        coverFocalX: true,
-        coverFocalY: true,
-        coverZoom: true,
-        // A lead's wording for their own sections is writing like the rest of it,
-        // and the same build next semester calls them the same things.
-        galleryHeading: true,
-        resourcesHeading: true,
-        teamHeading: true,
-        discordRoleId: true,
-        meetingRepeat: true,
-        meetingWeekdays: true,
-        meetingInterval: true,
-        meetingMonthWeeks: true,
-        meetingMonthDays: true,
-        meetingDates: true,
-        meetingStartsOn: true,
-        meetingStartTime: true,
-        meetingEndTime: true,
-        // A day's own hours carry on with its pattern, like the days themselves.
-        meetingTimes: { select: { day: true, startTime: true, endTime: true } },
-        meetingLocation: true,
-        meetingDescription: true,
-        // Copied like the rest of the writing. The same build next semester meets
-        // the same nights until somebody says otherwise, and a duplicate that landed
-        // off the public calendar would be a project that quietly stopped existing.
-        meetingsPublic: true,
-        images: {
-          orderBy: { sortOrder: 'asc' },
-          select: {
-            url: true,
-            caption: true,
-            sortOrder: true,
-            focalX: true,
-            focalY: true,
-            zoom: true,
-          },
-        },
-        links: {
-          orderBy: { sortOrder: 'asc' },
-          select: { label: true, url: true, sortOrder: true },
-        },
-      },
-    })
-
-    if (!source) throw new HTTPException(404, { message: 'No such project' })
-
-    // Pre-checked for the same reason `POST /projects` pre-checks it.
-    if (await slugTaken(slug)) {
-      throw new HTTPException(409, {
-        message: 'A project already has that slug.',
-      })
-    }
-
-    const { images, links, coverUrl, meetingTimes: _times, ...content } = source
-    const officerId = c.get('user').id
-
-    // A list of dates belongs to the term it was picked for, and none of them would land
-    // in the new one, so that schedule starts empty. Cancellations aren't copied for the
-    // same reason. A repeating pattern carries on, its first date included, which keeps
-    // every other week on the same weeks.
-    const schedule =
-      source.meetingRepeat === MeetingRepeat.DATES
-        ? NO_SCHEDULE
-        : scheduleOf(source)
-
-    // Only what the officer typed is checked. The source's own id came through this
-    // check when it was set, and re-checking would let a role since deleted in
-    // Discord block a duplication that has nothing to do with it.
-    await assertUsableRole(discordRoleId)
-
-    // The bytes first, and outside the create: copying a gallery is a read and a
-    // write per picture, and an interactive transaction holding one connection is
-    // the wrong place for that. Nothing is linked yet, so the worst a failure leaves
-    // is orphaned rows in `stored_files` — cheaper than a duplication that half happened.
-    const [cover, gallery] = await Promise.all([
-      coverUrl ? copyIfStored(coverUrl, officerId) : Promise.resolve(null),
-      Promise.all(
-        images.map(async (image) => ({
-          ...image,
-          url: await copyIfStored(image.url, officerId),
-        })),
-      ),
-    ])
-
-    const term = await termFor(named)
-    const project = await prisma.project.create({
-      data: {
-        ...content,
-        ...scheduleCreate(schedule),
-        slug,
-        ...(title === undefined ? {} : { title }),
-        ...(season === undefined ? {} : { season }),
-        ...(discordRoleId === undefined ? {} : { discordRoleId }),
-        ...term,
-        archived: false,
-        semesters: { create: term },
-        coverUrl: cover,
-        status: ProjectStatus.IN_PROGRESS,
-        featured: false,
-        images: { create: gallery },
-        links: { create: links },
       },
       select: managedProjectSelect,
     })
@@ -462,7 +282,7 @@ officer.patch(
     const { rank } = c.req.valid('json')
 
     const [project, user] = await Promise.all([
-      prisma.project.findUnique({ where: { id: projectId } }),
+      prisma.project.findFirst({ where: { id: projectId, mergedIntoId: null } }),
       prisma.user.findUnique({ where: { id: userId } }),
     ])
 

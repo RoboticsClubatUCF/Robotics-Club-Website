@@ -28,9 +28,7 @@ const project = (documents: ApiProjectDocument[]): ApiProjectDetail => ({
   title: 'Project S.T.O.R.M.',
   summary: null,
   description: null,
-  season: null,
-  termYear: 2035,
-  termSeason: 'FALL',
+  semesters: [{ termYear: 2035, termSeason: 'FALL' }],
   competition: null,
   status: 'IN_PROGRESS',
   coverUrl: null,
@@ -41,13 +39,13 @@ const project = (documents: ApiProjectDocument[]): ApiProjectDetail => ({
   galleryHeading: null,
   resourcesHeading: null,
   teamHeading: null,
-  featured: false,
   startedAt: null,
   completedAt: null,
   members: [],
   images: [],
   links: [],
   documents,
+  history: [],
 })
 
 /** The lead doing the editing, and the first name on the project's roster. */

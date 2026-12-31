@@ -1208,8 +1208,8 @@ printDrafts.post(
     if (projectId) {
       // A plain membership row, not `requireProjectMember`, which waves officers through and
       // would let an officer bill any print to any project.
-      const membership = await prisma.projectMember.findUnique({
-        where: { projectId_userId: { projectId, userId: user.id } },
+      const membership = await prisma.projectMember.findFirst({
+        where: { projectId, userId: user.id, project: { mergedIntoId: null } },
         select: { projectId: true },
       })
       if (!membership) {

@@ -18,8 +18,7 @@ const project = (
   id,
   slug: `${id}-slug`,
   title,
-  newSlug: null,
-  archived: false,
+  status: 'IN_PROGRESS',
   hidden: false,
   pinned: false,
   semesters: [{ termYear: 2026, termSeason: 'FALL' }],
@@ -28,11 +27,10 @@ const project = (
 
 const knightmare = project('k2', 'Knightmare')
 const older = project('k1', 'Knightmare', {
-  archived: true,
+  status: 'ARCHIVED',
   semesters: [{ termYear: 2024, termSeason: 'FALL' }],
 })
 const junk = project('j', 'Junk Droids', {
-  archived: null,
   semesters: [{ termYear: 2026, termSeason: 'SPRING' }],
 })
 
@@ -54,7 +52,9 @@ const semester = (extra: Partial<ApiProjectSemester> = {}): ApiProjectSemester =
   update: null,
   results: null,
   source: null,
-  recorded: true,
+  added: false,
+  current: false,
+  splits: false,
   people: [],
   ...extra,
 })
@@ -65,15 +65,17 @@ const history: ApiProjectHistory = {
   slug: 'k2-slug',
   semesters: [
     semester({
-      people: [{ id: null, name: 'Rowan Chen', title: null, rank: 'PROJECT_LEAD', listed: true }],
+      current: true,
+      people: [{ id: null, name: 'Rowan Chen', title: null, rank: 'PROJECT_LEAD', teamName: null, listed: true }],
     }),
     semester({
       projectId: 'k1',
       termYear: 2024,
       source: { id: 'k1', title: 'Knightmare Mk1', slug: 'k1-slug' },
+      splits: true,
       people: [
-        { id: 'p1', name: 'Sam Ortiz', title: 'Wiring', rank: 'MEMBER', listed: true },
-        { id: null, name: 'Jo Park', title: null, rank: 'MEMBER', listed: false },
+        { id: 'p1', name: 'Sam Ortiz', title: 'Wiring', rank: 'MEMBER', teamName: null, listed: true },
+        { id: null, name: 'Jo Park', title: null, rank: 'MEMBER', teamName: null, listed: false },
       ],
     }),
   ],
@@ -89,13 +91,15 @@ beforeEach(() => {
   list = { projects: [knightmare, older, junk], suggestions: [['k2', 'k1']] }
   answers = {
     'POST /preview': { body: preview },
-    'GET /k2': { body: history },
+    'GET /k2/history': { body: history },
   }
   sent = []
   vi.stubGlobal(
     'fetch',
     vi.fn((input: string | URL | Request, init?: RequestInit) => {
-      const path = urlOf(input).split('/officer/organize')[1] ?? ''
+      // Writes to the list are under `/officer/organize`, and a project's semesters under
+      // `/projects`.
+      const path = urlOf(input).split(/\/officer\/organize|\/projects/)[1] ?? ''
       const call = `${init?.method ?? 'GET'} ${path}`
       sent.push({ call, body: bodyOf(init) })
       const found = call === 'GET ' ? { body: list } : answers[call]
@@ -159,24 +163,23 @@ it('reads a suggestion’s run in order, whichever row comes first', async () =>
 })
 
 describe('deciding', () => {
-  it('asks for a decision, and keeps the row in view once it has one', async () => {
+  it('archives a project, and keeps the row in view', async () => {
     answers['PATCH /j'] = {
-      body: { ...list, projects: [knightmare, older, { ...junk, archived: true }] },
+      body: { ...list, projects: [knightmare, older, { ...junk, status: 'ARCHIVED' }] },
     }
     await open()
-    await press('NEEDS A DECISION (1)')
-    expect(rows()).toEqual(['Junk Droids'])
+    await press('IN PROGRESS (2)')
+    expect(rows()).toEqual(['Knightmare', 'Junk Droids'])
 
     const status = screen.getByRole('combobox', { name: 'Status of Junk Droids, Spring 2026' })
-    expect(within(status).getByRole('option', { name: 'Needs a decision' })).toBeInTheDocument()
     await act(async () => {
-      fireEvent.change(status, { target: { value: 'archived' } })
+      fireEvent.change(status, { target: { value: 'ARCHIVED' } })
     })
 
-    expect(bodies('PATCH /j')).toEqual([{ archived: true }])
-    expect(status).toHaveValue('archived')
-    expect(rows()).toEqual(['Junk Droids'])
-    expect(screen.getByRole('button', { name: 'NEEDS A DECISION (0)' })).toBeInTheDocument()
+    expect(bodies('PATCH /j')).toEqual([{ status: 'ARCHIVED' }])
+    expect(status).toHaveValue('ARCHIVED')
+    expect(rows()).toEqual(['Knightmare', 'Junk Droids'])
+    expect(screen.getByRole('button', { name: 'IN PROGRESS (1)' })).toBeInTheDocument()
   })
 
   it('hides a project and offers it back', async () => {
@@ -239,7 +242,7 @@ describe('merging', () => {
     await press('Review merging Knightmare')
     await press('MERGE', within(screen.getByRole('dialog')))
 
-    expect(sent.filter((one) => one.call === 'GET /k2')).toHaveLength(2)
+    expect(sent.filter((one) => one.call === 'GET /k2/history')).toHaveLength(2)
     expect(screen.getByLabelText('NAME')).toHaveValue('Night Mare')
   })
 
@@ -312,13 +315,15 @@ describe('a project’s history', () => {
     // Only somebody an officer added can come off here.
     expect(screen.getByRole('button', { name: 'Remove Sam Ortiz from Fall 2024' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Remove Rowan Chen/ })).toBeNull()
+    // The one that's running is whoever has joined, so nobody is typed onto it.
+    expect(screen.queryByRole('button', { name: 'Add somebody to Fall 2026' })).toBeNull()
     // A semester that came with the project splits out; it isn't removed.
     expect(screen.queryByRole('button', { name: 'Remove Fall 2024' })).toBeNull()
   })
 
   it('says so when it can’t be loaded', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    answers['GET /k2'] = { status: 500, body: { error: 'Broken' } }
+    answers['GET /k2/history'] = { status: 500, body: { error: 'Broken' } }
     await open()
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'History of Knightmare, Fall 2026' }))
@@ -382,7 +387,7 @@ describe('a project’s history', () => {
   })
 
   it('gives the address box back what the row has after a split', async () => {
-    list.projects[0] = { ...knightmare, newSlug: 'k1-slug' }
+    list.projects[0] = { ...knightmare, slug: 'k1-slug' }
     answers['POST /k1/split'] = { body: { ...list, projects: [knightmare, older, junk] } }
     await openHistory()
     expect(screen.getByLabelText('WEB ADDRESS')).toHaveValue('k1-slug')
@@ -413,7 +418,7 @@ describe('a project’s history', () => {
         ...history,
         semesters: [
           ...history.semesters,
-          semester({ termYear: 2023, termSeason: 'SPRING', recorded: false }),
+          semester({ termYear: 2023, termSeason: 'SPRING', added: true }),
         ],
       },
     }

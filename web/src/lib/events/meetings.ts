@@ -215,6 +215,22 @@ export function meetingLine(
 }
 
 /**
+ * When a project meets this semester, for its members. An archived one doesn't. A schedule carried
+ * over from the last semester is on no calendar yet, so printing its times would send people to an
+ * empty lab.
+ */
+export function meetsLine(
+  project: Scheduled &
+    Pick<ApiManagedProject, 'meetingLocation' | 'meetingsCarried' | 'status'>,
+  now: Date = new Date(),
+): string | null {
+  if (!hasSchedule(project) || project.status === 'ARCHIVED') return null
+  return project.meetingsCarried
+    ? 'Meeting times not confirmed for this semester'
+    : meetingLine(project, now)
+}
+
+/**
  * The line without the place: the pattern and the hours. What the schedule form reads back
  * while it's edited, so a change of hours shows before it's saved.
  */

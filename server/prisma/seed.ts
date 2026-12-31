@@ -204,8 +204,7 @@ const sandbox = {
   title: 'Seed Sandbox',
   summary:
     'Development scaffolding, not a real project. Seeded so the dashboard has teams and a meeting to render. Safe to delete.',
-  status: 'CONCEPT' as const,
-  featured: false,
+  status: 'IN_PROGRESS' as const,
   // Two nights a week, so both calendars have recurring chips to draw without anybody
   // setting one up by hand — and so the multi-day case gets looked at every day rather than
   // the one nobody sees until it breaks.
@@ -285,9 +284,7 @@ const placeholderLinks = [
  * is why none carry `leads`: linking real projects to placeholder members would invent a
  * roster that doesn't exist.
  *
- * Order here isn't display order. `GET /api/projects` sorts featured first, then newest by
- * `startedAt`, then by title — and none of these set `startedAt`, so the two featured ones
- * lead and the rest fall alphabetical.
+ * Order here isn't display order: `GET /api/projects` sorts by title.
  */
 const projects = [
   {
@@ -296,9 +293,7 @@ const projects = [
     competition: 'COMBAT · WITH ASME @ UCF',
     summary:
       'Design and build a robot whose only job is to shove other robots out of the ring. Fast build cycle, immediate feedback.',
-    season: 'Spring 2026',
     status: 'IN_PROGRESS' as const,
-    featured: true,
     leads: [] as string[],
   },
   {
@@ -307,9 +302,7 @@ const projects = [
     competition: 'UNIVERSITY ROVER CHALLENGE',
     summary:
       'Research, design, build and test a Mars rover, then run it against teams from around the world in the Utah desert.',
-    season: 'June 2026',
     status: 'IN_PROGRESS' as const,
-    featured: true,
     leads: [] as string[],
   },
   {
@@ -318,9 +311,7 @@ const projects = [
     competition: 'PROMOTION OF ELECTRIC PROPULSION',
     summary:
       'An electric boat built to finish a two-mile course as fast as possible. Powertrain, hull, and telemetry.',
-    season: 'Apr 2026',
     status: 'IN_PROGRESS' as const,
-    featured: false,
     leads: [] as string[],
   },
   {
@@ -329,9 +320,7 @@ const projects = [
     competition: 'VEX U ROBOTICS COMPETITION',
     summary:
       'A 15" and a 24" robot scoring rings and elevating robots in High Stakes — designed, programmed and driven in-house.',
-    season: 'Season-long',
     status: 'IN_PROGRESS' as const,
-    featured: false,
     leads: [] as string[],
   },
   {
@@ -340,9 +329,7 @@ const projects = [
     competition: 'BOSTON DYNAMICS SPOT',
     summary:
       'Work on and around our own Spot robot. Outreach demos, real work experience, and a lot of fun.',
-    season: 'Year-round',
     status: 'IN_PROGRESS' as const,
-    featured: false,
     leads: [] as string[],
   },
 ]
@@ -840,7 +827,7 @@ async function main() {
     const row = await prisma.project.upsert({
       where: { slug: project.slug },
       update: project,
-      create: { ...project, ...seededTerm, archived: false, semesters: { create: seededTerm } },
+      create: { ...project, ...seededTerm, semesters: { create: seededTerm } },
     })
 
     await seedPlaceholderPage(row.id, project.title)
@@ -868,7 +855,7 @@ async function main() {
     const created = await prisma.project.upsert({
       where: { slug: project.slug },
       update: project,
-      create: { ...project, ...seededTerm, archived: false, semesters: { create: seededTerm } },
+      create: { ...project, ...seededTerm, semesters: { create: seededTerm } },
     })
 
     await seedPlaceholderPage(created.id, project.title)

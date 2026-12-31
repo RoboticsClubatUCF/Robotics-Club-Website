@@ -16,7 +16,7 @@ const projectLead: MiddlewareHandler<AuthEnv> = async (c, next) => {
   const projectId = c.req.param('projectId') ?? ''
   // 404 before 403 for officers, who pass the lead check on any id; a calendar on a project that
   // isn't there would fail on its foreign key instead.
-  if (!(await prisma.project.findUnique({ where: { id: projectId }, select: { id: true } }))) {
+  if (!(await prisma.project.findFirst({ where: { id: projectId, mergedIntoId: null }, select: { id: true } }))) {
     throw new HTTPException(404, { message: 'No such project' })
   }
   await requireProjectLead(c.get('user'), projectId)

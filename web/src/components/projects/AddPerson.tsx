@@ -11,11 +11,14 @@ import { fieldClass, labelClass } from '../shared/formChrome'
 /** Putting somebody on a past semester. It stays open, since a roster is usually several people. */
 export function AddPerson({
   path,
+  officer,
   name,
   onHistory,
   onClose,
 }: {
   path: string
+  /** Looking an account up is officers'. A lead types the name. */
+  officer: boolean
   /** The semester, for the form's label. */
   name: string
   onHistory: (history: ApiProjectHistory) => void
@@ -71,19 +74,21 @@ export function AddPerson({
           }}
         />
       </div>
-      <div>
-        {/* The search drops its label once somebody is picked. */}
-        {account !== null && <span className={labelClass}>ACCOUNT</span>}
-        <MemberSearch
-          label="ACCOUNT (OPTIONAL)"
-          picked={account}
-          disabled={busy}
-          onPick={(member) => {
-            setAccount(member)
-            if (member && fullName.trim() === '') setFullName(member.fullName)
-          }}
-        />
-      </div>
+      {officer && (
+        <div>
+          {/* The search drops its label once somebody is picked. */}
+          {account !== null && <span className={labelClass}>ACCOUNT</span>}
+          <MemberSearch
+            label="ACCOUNT (OPTIONAL)"
+            picked={account}
+            disabled={busy}
+            onPick={(member) => {
+              setAccount(member)
+              if (member && fullName.trim() === '') setFullName(member.fullName)
+            }}
+          />
+        </div>
+      )}
       <div>
         <label htmlFor={`${id}-rank`} className={labelClass}>
           ROLE

@@ -66,7 +66,6 @@ export const STATISTICS_PAGES: readonly SubPage[] = [
 export const PROJECTS_DESK_PAGES: readonly SubPage[] = [
   { label: 'ALL PROJECTS', to: '/dashboard/officer/projects' },
   { label: 'NEW PROJECT', to: '/dashboard/officer/projects/new' },
-  { label: 'RUN ONE AGAIN', to: '/dashboard/officer/projects/again' },
   { label: 'ORGANIZE', to: '/dashboard/officer/projects/organize' },
 ]
 
@@ -83,6 +82,7 @@ export type ManagePart =
   | 'events'
   | 'meetings'
   | 'calendars'
+  | 'history'
   | 'settings'
 
 /**
@@ -117,6 +117,7 @@ export function projectPages(
     { label: 'PROJECT EVENTS', to: `${manage}/events` },
     { label: 'MEETINGS', to: `${manage}/meetings` },
     { label: 'CALENDARS', to: `${manage}/calendars` },
+    { label: 'HISTORY', to: `${manage}/history` },
     { label: 'SETTINGS', to: `${manage}/settings` },
   ]
 }

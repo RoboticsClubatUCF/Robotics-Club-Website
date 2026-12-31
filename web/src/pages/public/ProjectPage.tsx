@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Link, useLocation, useParams } from 'react-router'
+import { useState } from 'react'
+import { Link, Navigate, useLocation, useParams } from 'react-router'
 import { ProjectEditor } from '../../components/projects/ProjectEditor'
 import { ProjectGallery } from '../../components/projects/ProjectGallery'
+import { ProjectPast } from '../../components/projects/ProjectPast'
 import { ProjectProse } from '../../components/projects/ProjectProse'
 import { useUnsavedGuard } from '../../components/projects/useUnsavedGuard'
 import { LeaveProjectButton } from '../../components/shared/LeaveProjectButton'
 import { FormEyebrow, FormHeading, FormPanel } from '../../components/shared/formChrome'
-import { ApiError, getJson, postJson } from '../../lib/api/api'
+import { ApiError, postJson } from '../../lib/api/api'
 import type {
   ApiDuesStatus,
   ApiMyProject,
@@ -22,6 +23,8 @@ import {
 } from '../../lib/projects/projectEditing'
 import { memberLabel } from '../../lib/projects/projectRoles'
 import { slidesOf } from '../../lib/projects/projectGallery'
+import { rangeOf } from '../../lib/projects/semesters'
+import { useProjectDetail } from '../../lib/projects/useProjectDetail'
 import { useSession } from '../../lib/auth/session'
 import type { ApiState } from '../../lib/api/useApi'
 import { useApi } from '../../lib/api/useApi'
@@ -34,42 +37,10 @@ import { useApi } from '../../lib/api/useApi'
  */
 export function ProjectPage() {
   const { slug = '' } = useParams()
-  const [state, setState] = useState<ApiState<ApiProjectDetail>>({
-    status: 'loading',
-  })
+  const { state, reload, apply, moved } = useProjectDetail(slug)
 
-  /**
-   * Its own loader rather than `useApi`, for the one thing `useApi` can't do:
-   * refetch. The editor changes this page, and a page that can't re-read itself would
-   * have to guess at what the server now holds.
-   *
-   * `fresh` bypasses the browser's HTTP cache. `/projects/:slug` is public and
-   * cacheable, so the read after a save would otherwise come back from the cache with
-   * the copy from before it — which looks exactly like the save having failed.
-   */
-  const load = useCallback(
-    async (fresh = false) => {
-      try {
-        const data = await getJson<ApiProjectDetail>(
-          `/projects/${slug}`,
-          undefined,
-          fresh,
-        )
-        setState({ status: 'ready', data })
-      } catch (error) {
-        setState({
-          status: 'error',
-          code: error instanceof ApiError ? error.status : 0,
-        })
-      }
-    },
-    [slug],
-  )
-
-  useEffect(() => {
-    setState({ status: 'loading' })
-    void load()
-  }, [load])
+  // An address it used to have. Replaced, so BACK doesn't land on it and bounce.
+  if (moved) return <Navigate to={`/projects/${moved}`} replace />
 
   return (
     <section className="px-page py-14 wide:py-20">
@@ -109,10 +80,8 @@ export function ProjectPage() {
         {state.status === 'ready' && (
           <ProjectShell
             project={state.data}
-            reload={load}
-            apply={(data) => {
-              setState({ status: 'ready', data })
-            }}
+            reload={reload}
+            apply={apply}
           />
         )}
       </div>
@@ -197,9 +166,7 @@ function ProjectBody({
   })
 
   // "IN_PROGRESS" is an enum name, not a sentence.
-  const meta = [project.status.replace(/_/g, ' '), project.season]
-    .filter(Boolean)
-    .join(' · ')
+  const meta = [project.status.replace(/_/g, ' '), rangeOf(project.semesters)].join(' · ')
 
   return (
     <>
@@ -298,43 +265,49 @@ function ReadView({
         <JoinPanel project={project} signedIn={signedIn} reload={reload} />
       </div>
 
-      <div className="mt-12">
-        <p className="mb-4 font-mono text-[13px] font-bold tracking-[0.2em] text-faint uppercase">
-          / {project.teamHeading ?? 'THE TEAM'}
-        </p>
-
-        {project.members.length === 0 ? (
-          <p className="border-t border-rule py-5 text-sm text-faint">
-            Nobody is listed on this project yet.
+      {/* Only while it's running. Once it's archived the last roster is a semester like the rest,
+          and it's first under / HISTORY. */}
+      {project.status === 'IN_PROGRESS' && (
+        <div className="mt-12">
+          <p className="mb-4 font-mono text-[13px] font-bold tracking-[0.2em] text-faint uppercase">
+            / {project.teamHeading ?? 'THE TEAM'}
           </p>
-        ) : (
-          <ul className="divide-y divide-rule border border-rule">
-            {project.members.map((member) => {
-              /* Rank, then whatever they typed — and never the club title. This row
-                 used to print `User.title`, the club-wide one meant for `/members`,
-                 so an officer's "Lab Manager" turned up on a rover roster
-                 meaning nothing. It printed no rank at all, so the person running the
-                 build was indistinguishable from everybody else. `memberLabel` is the
-                 one place that order of preference lives. */
-              const label = memberLabel(member)
 
-              return (
-                <li
-                  key={`${member.user.fullName}-${member.user.slug ?? ''}`}
-                  className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3.5"
-                >
-                  <span className="text-sm font-medium">{member.user.fullName}</span>
-                  {label && (
-                    <span className="font-mono text-[10px] font-medium tracking-[0.14em] text-faint uppercase">
-                      {label}
-                    </span>
-                  )}
-                </li>
-              )
-            })}
-          </ul>
-        )}
-      </div>
+          {project.members.length === 0 ? (
+            <p className="border-t border-rule py-5 text-sm text-faint">
+              Nobody is listed on this project yet.
+            </p>
+          ) : (
+            <ul className="divide-y divide-rule border border-rule">
+              {project.members.map((member) => {
+                /* Rank, then whatever they typed — and never the club title. This row
+                   used to print `User.title`, the club-wide one meant for `/members`,
+                   so an officer's "Lab Manager" turned up on a rover roster
+                   meaning nothing. It printed no rank at all, so the person running the
+                   build was indistinguishable from everybody else. `memberLabel` is the
+                   one place that order of preference lives. */
+                const label = memberLabel(member)
+
+                return (
+                  <li
+                    key={`${member.user.fullName}-${member.user.slug ?? ''}`}
+                    className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3.5"
+                  >
+                    <span className="text-sm font-medium">{member.user.fullName}</span>
+                    {label && (
+                      <span className="font-mono text-[10px] font-medium tracking-[0.14em] text-faint uppercase">
+                        {label}
+                      </span>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+
+      <ProjectPast project={project} />
     </>
   )
 }

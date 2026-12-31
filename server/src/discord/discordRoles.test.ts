@@ -223,6 +223,7 @@ describe('desiredRoles', () => {
     duesPaidThrough: Date | null,
     projects: { rank: ProjectMemberRank; discordRoleId: string | null }[],
     printQueueGrantedAt: Date | null = null,
+    projectRejoins: { until: Date; discordRoleId: string | null }[] = [],
   ) => ({
     id: 'x',
     fullName: 'X',
@@ -230,10 +231,19 @@ describe('desiredRoles', () => {
     discordUsername: null,
     duesPaidThrough,
     printQueueGrantedAt,
+    projectRejoins,
     projects: projects.map(({ rank, discordRoleId }) => ({
       rank,
       project: { discordRoleId },
     })),
+  })
+
+  it('keeps a crew role for somebody asked to rejoin, until their time is up', () => {
+    const waiting = (until: Date) =>
+      desiredRoles(person(null, [], null, [{ until, discordRoleId: CREW_ROLE }]), NOW)
+
+    expect([...waiting(new Date(NOW.getTime() + 1))]).toEqual([CREW_ROLE])
+    expect([...waiting(NOW)]).toEqual([])
   })
 
   it('gives the member role for a date still running and not for one that has passed', () => {

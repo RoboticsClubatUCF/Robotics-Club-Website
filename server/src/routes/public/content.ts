@@ -14,7 +14,6 @@ import type {
   EventSelect,
   OfficerTermSelect,
   PostSelect,
-  ProjectSelect,
   UserSelect,
   UserWhereInput,
 } from '../../generated/prisma/models.js'
@@ -50,9 +49,15 @@ import {
   FRONT_PAGE_ROW,
   partnerSelect,
 } from '../officer/frontPage.js'
-// The documentation shape, from the router that writes it — imported so the
-// public read and the lead's editor can't answer with two different objects.
-import { documentSelect, wireDocument } from '../projects/projectManage.js'
+import {
+  gallerySelect,
+  projectAt,
+  projectSelect,
+  publicEvent,
+  readProjectDetail,
+  visibleProject,
+  wireProject,
+} from '../../projects/projectDetail.js'
 
 /**
  * Public, read-only content. Everything here is reachable without auth, so each
@@ -145,58 +150,6 @@ const asRosterEntry = <T extends { pastOfficers: unknown[] }>({
   officerAlumnus: pastOfficers.length > 0,
 })
 
-const projectSelect = {
-  id: true,
-  slug: true,
-  title: true,
-  summary: true,
-  season: true,
-  // The label and the term both. A multi-semester build is one row per term, so
-  // printing only the free-text `season` would show one title three times.
-  termYear: true,
-  termSeason: true,
-  competition: true,
-  status: true,
-  // The cover, its framing, and the switch saying whether either is read. Six
-  // scalars sent unconditionally: `coverOf` is one rule over all of them, and
-  // sending half would make the listing and the project's page disagree.
-  coverUrl: true,
-  coverFromGallery: true,
-  coverFocalX: true,
-  coverFocalY: true,
-  coverZoom: true,
-  // What this project calls its sections. Null almost everywhere, and the pages
-  // fall back to the standing label.
-  galleryHeading: true,
-  resourcesHeading: true,
-  teamHeading: true,
-  featured: true,
-  startedAt: true,
-  completedAt: true,
-} satisfies ProjectSelect
-
-/**
- * A project's gallery, in the order its lead arranged it.
- *
- * One declaration for two readers — the detail route and the listing under
- * `images=true` — because they must answer with the same object: a framing column
- * on one and missing from the other is a picture that silently reverts to a
- * centred crop on one page.
- */
-const gallerySelect = {
-  orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
-  select: {
-    id: true,
-    url: true,
-    caption: true,
-    // How the picture sits in the frame. Public because the public page draws it
-    // — without these every gallery reverts to a plain centred crop.
-    focalX: true,
-    focalY: true,
-    zoom: true,
-  },
-} satisfies ProjectSelect['images']
-
 const eventSelect = {
   id: true,
   slug: true,
@@ -266,11 +219,11 @@ content.get('/stats', async (c) => {
 
   const [projects, members, events] = await prisma.$transaction([
     // Matches GET /projects, which does not filter by status by default.
-    prisma.project.count(),
+    prisma.project.count({ where: visibleProject }),
     // The clause GET /members defaults to, shared rather than restated.
     prisma.user.count({ where: activeMembers }),
     // Matches GET /events, which defaults to when=upcoming.
-    prisma.event.count({ where: { published: true, ...upcoming(now) } }),
+    prisma.event.count({ where: { AND: [publicEvent, upcoming(now)] } }),
   ])
 
   return c.json({ projects, members, events })
@@ -428,10 +381,10 @@ content.get('/members/:slug', async (c) => {
       ...rosterSelect,
       joinedAt: true,
       projects: {
-        where: { publiclyListed: true },
+        where: { publiclyListed: true, project: visibleProject },
         select: {
           title: true,
-          project: { select: { slug: true, title: true, season: true } },
+          project: { select: { slug: true, title: true } },
         },
       },
     },
@@ -448,86 +401,40 @@ content.get(
     'query',
     listQuery.extend({
       status: z.enum(ProjectStatus).optional(),
-      season: z.string().optional(),
       /**
-       * Which term, computed rather than named — the caller can't say which one,
-       * on purpose: a page asking for the current term has no way to know what
-       * that is without a second round trip, and one that hard-codes a guess goes
-       * quietly empty in August.
-       *
-       * `other` is everything that is not the current term, not everything before
-       * it. A strict "past" would leave a project stamped for a term that hasn't
-       * started — a fall build entered in spring — on neither list and so on no
-       * page at all. Newest term first, so such a row arrives at the top.
-       */
-      term: z.enum(['current', 'other']).optional(),
-      /**
-       * Opt-in, because the gallery is otherwise the detail route's alone. This
-       * list answers up to a hundred rows and renders none of their pictures, so
-       * the flag exists for the one caller that renders all of them: `/projects`
-       * asks for the current term and draws a slideshow per project.
+       * Opt-in, because the gallery is otherwise the detail route's alone: this list answers up
+       * to a hundred rows and renders none of their pictures.
        */
       images: z.enum(['true', 'false']).optional(),
       /**
        * The one picture a card draws, which is `images` capped at a single row.
        *
-       * Separate from `images=true` rather than a smarter version of it:
-       * `/projects` is the only caller that wants pictures and now wants exactly
-       * one per project, since a card is a still rather than a slideshow. Twelve
-       * times the payload for eleven pictures nothing draws is what this avoids.
-       *
-       * It answers on the same `images` key, so the browser reads
-       * `project.images[0]` either way and `coverOf` needs no second shape.
+       * It answers on the same `images` key, so the browser reads `project.images[0]` either way
+       * and `coverOf` needs no second shape.
        */
       cover: z.enum(['true', 'false']).optional(),
-      /**
-       * The write-up, on the same terms: a 20,000-character column against a
-       * hundred rows, so it's asked for rather than sent.
-       *
-       * `/projects` no longer asks for it — the list prints `summary` only,
-       * because a card is a cover and a line beside it, and a whole write-up under
-       * six of them was a page of grey text. The flag stays for any caller that
-       * wants the prose; it simply has none today.
-       */
+      /** The write-up: a 20,000-character column against a hundred rows, so it's asked for. */
       description: z.enum(['true', 'false']).optional(),
-      featured: z.enum(['true', 'false']).optional(),
     }),
   ),
   async (c) => {
-    const { status, season, term, images, cover, description, featured, limit, offset } =
-      c.req.valid('query')
-
-    const now = term ? await currentTerm() : null
-
-    // The pair, either way round. `other` is the negation rather than a `<`,
-    // which is why it's spelled `other`: two columns compared as one value have
-    // no `<` in Prisma anyway, and a hand-rolled "earlier year, or this year and
-    // an earlier season" would be the strict version this deliberately isn't.
-    const termWhere =
-      now === null
-        ? {}
-        : term === 'current'
-          ? { termYear: now.year, termSeason: now.season }
-          : { NOT: { termYear: now.year, termSeason: now.season } }
+    const { status, images, cover, description, limit, offset } = c.req.valid('query')
 
     const projects = await prisma.project.findMany({
-      where: {
-        ...(status ? { status } : {}),
-        ...(season ? { season } : {}),
-        ...termWhere,
-        ...(featured ? { featured: featured === 'true' } : {}),
-      },
-      // The archive is read by term and nothing else. `startedAt` is written by no
-      // route here and `featured` is landing-page curation, neither of which says
-      // anything about a list somebody opened to find last year's rover.
-      orderBy:
-        term === 'other'
-          ? [{ termYear: 'desc' }, { termSeason: 'desc' }, { title: 'asc' }]
-          : [{ featured: 'desc' }, { startedAt: 'desc' }, { title: 'asc' }],
-      // The heavy parts, each only when asked for. Spread rather than nested
-      // ternaries: they're independent.
-      //
-      // `images` wins over `cover` when both are sent, because it's the superset
+      where: { ...visibleProject, ...(status ? { status } : {}) },
+      // Running first, whatever officers pinned at the top of those, then by name. The archive
+      // reads from the last semester each one ran. The enum is declared in that order.
+      orderBy: [
+        { status: 'asc' },
+        { pinned: 'desc' },
+        ...(status === ProjectStatus.ARCHIVED
+          ? [{ termYear: 'desc' as const }, { termSeason: 'desc' as const }]
+          : []),
+        { title: 'asc' },
+        { id: 'asc' },
+      ],
+      // The heavy parts, each only when asked for. `images` wins over `cover` when both are
+      // sent, because it's the superset.
       select: {
         ...projectSelect,
         ...(description === 'true' && { description: true }),
@@ -538,75 +445,22 @@ content.get(
       skip: offset,
     })
 
-    return c.json(projects)
+    return c.json(projects.map(wireProject))
   },
 )
 
 /**
- * The gallery, the resource links and the documentation ride on the detail route
- * and nowhere else — the listing answers up to a hundred rows and renders none of
- * them, so carrying them there would ship every gallery in the club to every
- * visitor of `/projects`.
+ * One project, history and all. An address it used to have answers with the project too, and the
+ * page moves itself to `slug`.
  *
- * `sortOrder` deliberately doesn't go on the wire. The array order is the order;
- * sending both invites the client to disagree with itself.
- *
- * Documents come back on the project rather than from a route of their own
- * because they're read twice: `/projects/:slug/docs` shows them, and
- * `/projects/:slug` needs only to know whether there are any.
+ * Hidden is a 404 here like any address nobody has. Its crew and the officers read it at
+ * `GET /api/me/projects/:slug`.
  */
 content.get('/projects/:slug', async (c) => {
-  const project = await prisma.project.findUnique({
-    where: { slug: c.req.param('slug') },
-    select: {
-      ...projectSelect,
-      description: true,
-      members: {
-        where: { publiclyListed: true },
-        // Leads first, then alphabetical — the same order `GET /projects/:id/team`
-        // uses, for a reason the private route doesn't have: this list is re-read
-        // in place when somebody joins or leaves, and an unordered read lets the
-        // planner reshuffle every name on a refetch meant to add one.
-        orderBy: [{ rank: 'asc' }, { user: { fullName: 'asc' } }],
-        /**
-         * `rank` is on the wire and `User.title` is off it.
-         *
-         * The roster used to print two free-text columns and no rank, so the person
-         * running the build was indistinguishable from anybody else on it. `rank`
-         * plus the team's name is what the page draws instead, and it's the one
-         * label here that means something.
-         *
-         * `User.title` is the club-wide one, written by the member or an officer for
-         * `/members`. What somebody calls themselves in the club has no bearing on
-         * what they do on somebody's rover, and printing it beside their name said it
-         * did.
-         *
-         * `ProjectMember.title` stays: project-scoped, free text, grants nothing.
-         */
-        select: {
-          title: true,
-          rank: true,
-          team: { select: { name: true } },
-          user: { select: { slug: true, fullName: true, photoUrl: true } },
-        },
-      },
-      images: gallerySelect,
-      links: {
-        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
-        select: { id: true, label: true, url: true },
-      },
-      documents: {
-        // Upload order, with no sort column to override it. `id` breaks the tie
-        // because uuid7 is time-ordered, so two documents published in the same
-        // millisecond still come back in a stable order.
-        orderBy: [{ uploadedAt: 'asc' }, { id: 'asc' }],
-        select: documentSelect,
-      },
-    },
-  })
+  const project = await projectAt(c.req.param('slug'))
 
-  return project
-    ? c.json({ ...project, documents: project.documents.map(wireDocument) })
+  return project && !project.hidden
+    ? c.json(await readProjectDetail(project.id))
     : notFound('project')
 })
 
@@ -639,8 +493,8 @@ content.get(
     // only one, so the conditions go into an `AND` array.
     const events = await prisma.event.findMany({
       where: {
-        published: true,
         AND: [
+          publicEvent,
           ...(when === 'upcoming'
             ? [upcoming(now)]
             : when === 'past'
@@ -697,7 +551,12 @@ async function publicMeetings(
   if (type && type !== EventType.MEETING) return []
 
   const projects = await prisma.project.findMany({
-    where: { meetingsPublic: true, meetingRepeat: { not: null } },
+    where: {
+      ...visibleProject,
+      status: ProjectStatus.IN_PROGRESS,
+      meetingsPublic: true,
+      meetingRepeat: { not: null },
+    },
     select: meetingProjectSelect,
   })
 
@@ -708,7 +567,7 @@ async function publicMeetings(
 
 content.get('/events/:slug', async (c) => {
   const event = await prisma.event.findFirst({
-    where: { slug: c.req.param('slug'), published: true },
+    where: { slug: c.req.param('slug'), ...publicEvent },
     select: eventSelect,
   })
 

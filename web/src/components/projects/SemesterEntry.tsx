@@ -27,18 +27,23 @@ const SHOWN = 12
 /** One semester: what happened, how it did, who was on it. */
 export function SemesterEntry({
   semester,
+  projectTitle,
+  officer,
   onHistory,
   onRemoved,
   onSplit,
 }: {
   semester: ApiProjectSemester
+  /** Where a semester came from is only worth saying when it was called something else. */
+  projectTitle: string
+  officer: boolean
   onHistory: (history: ApiProjectHistory) => void
   /** The history without this semester. */
   onRemoved: (history: ApiProjectHistory) => void
-  onSplit: (list: ApiOrganizer) => void
+  onSplit?: ((list: ApiOrganizer) => void) | undefined
 }) {
   const name = termName(semester)
-  const path = `/officer/organize/${semester.projectId}/semesters/${String(semester.termYear)}/${semester.termSeason}`
+  const path = `/projects/${semester.projectId}/semesters/${String(semester.termYear)}/${semester.termSeason}`
   const [editing, setEditing] = useState(false)
   // Kept here rather than in the form, so closing it to look something up doesn't lose it.
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -81,7 +86,7 @@ export function SemesterEntry({
       <div className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-2">
         <h3 className="text-sm font-semibold">
           {name}{' '}
-          {source && (
+          {source && source.title !== projectTitle && (
             <span className="text-faint ml-1 text-[12px] font-normal">from {source.title}</span>
           )}
         </h3>
@@ -98,19 +103,21 @@ export function SemesterEntry({
           >
             EDIT
           </button>
-          <button
-            ref={addButton}
-            type="button"
-            aria-label={`Add somebody to ${name}`}
-            aria-expanded={adding}
-            className={inlineActionClass}
-            onClick={() => {
-              setAdding(!adding)
-            }}
-          >
-            ADD PERSON
-          </button>
-          {source && semester.recorded && (
+          {!semester.current && (
+            <button
+              ref={addButton}
+              type="button"
+              aria-label={`Add somebody to ${name}`}
+              aria-expanded={adding}
+              className={inlineActionClass}
+              onClick={() => {
+                setAdding(!adding)
+              }}
+            >
+              ADD PERSON
+            </button>
+          )}
+          {onSplit && source && semester.splits && (
             <button
               type="button"
               aria-disabled={busy}
@@ -128,7 +135,7 @@ export function SemesterEntry({
               SPLIT OUT
             </button>
           )}
-          {!semester.recorded && (
+          {semester.added && (
             <button
               type="button"
               aria-label={`Remove ${name}`}
@@ -169,6 +176,7 @@ export function SemesterEntry({
       {adding && (
         <AddPerson
           path={`${path}/people`}
+          officer={officer}
           name={name}
           onHistory={onHistory}
           onClose={() => {
@@ -216,6 +224,7 @@ export function SemesterEntry({
               <button
                 type="button"
                 aria-expanded={all}
+                aria-label={`${all ? 'Show fewer people' : `Show all ${String(people.length)} people`} on ${name}`}
                 className={inlineActionClass}
                 onClick={() => {
                   setAll(!all)
@@ -258,7 +267,12 @@ const RANK: Record<ApiSemesterPerson['rank'], string | null> = {
 }
 
 function PersonNote({ person }: { person: ApiSemesterPerson }) {
-  const note = [RANK[person.rank], person.title, person.listed ? null : 'not listed publicly']
+  const note = [
+    RANK[person.rank],
+    person.title,
+    person.teamName,
+    person.listed ? null : 'not listed publicly',
+  ]
     .filter(Boolean)
     .join(', ')
 

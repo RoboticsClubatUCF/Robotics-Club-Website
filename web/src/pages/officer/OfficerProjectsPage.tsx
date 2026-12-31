@@ -22,7 +22,8 @@ import { ConfirmDialog } from '../../components/shared/ConfirmDialog'
 import { deleteJson, postJson } from '../../lib/api/api'
 import type {
   ApiManagedProject,
-  ApiProject,
+  ApiOrganizedProject,
+  ApiOrganizer,
   ApiProjectDetail,
   ApiProjectImage,
   ApiProjectLink,
@@ -41,6 +42,7 @@ import {
   type DraftLink,
   type NewImage,
 } from '../../lib/projects/projectDraft'
+import { spanOf } from '../../lib/projects/semesters'
 import { useApi } from '../../lib/api/useApi'
 import { SubNav } from '../../components/dashboard/SubNav'
 import { SubPage } from '../../components/dashboard/SubPage'
@@ -48,12 +50,11 @@ import { OrganizeProjects } from '../../components/organize/OrganizeProjects'
 import { PROJECTS_DESK_PAGES } from '../../lib/dashboard/subPages'
 
 /**
- * The projects desk: starting one, running last term's again, and reaching the management
- * page of any of them.
+ * The projects desk: starting one, sorting the list, and reaching the management page of any
+ * of them.
  *
- * Both live here rather than on a project's own manage page because both are decisions that
- * stay with the board — which projects the club runs. Everything after that belongs to the
- * lead.
+ * All of it is here rather than on a project's own manage page because it stays with the
+ * board — which projects the club runs. Everything after that belongs to the lead.
  *
  * Appointing that lead used to be here and isn't any more. It sat on this page twice over,
  * as a field inside the create form and as a panel underneath it, and it's a decision about
@@ -72,12 +73,11 @@ const explain = (error: unknown) =>
     forbidden: 'The server does not agree you are an officer.',
   })
 
-type Part = 'all' | 'new' | 'again' | 'organize'
+type Part = 'all' | 'new' | 'organize'
 
 const EYEBROW: Record<Part, string> = {
   all: '/ MANAGE · PROJECTS',
   new: '/ MANAGE · PROJECTS · NEW PROJECT',
-  again: '/ MANAGE · PROJECTS · RUN ONE AGAIN',
   organize: '/ MANAGE · PROJECTS · ORGANIZE',
 }
 
@@ -105,10 +105,10 @@ export function OfficerProjectsPage({ part }: { part: Part }) {
       <FormHeading>Projects.</FormHeading>
       <SubNav label="Projects pages" pages={PROJECTS_DESK_PAGES} />
 
-      {/* The list first, since that's how an officer reaches a project to fix. Creating one
-          and running one again are their own sub-pages: the create form grows into the whole
-          project editor, and beside the list it made the page four screens long. All three
-          stay mounted, so a half-built project survives a look at the list. */}
+      {/* The list first, since that's how an officer reaches a project to fix. Creating one is
+          its own sub-page: the form grows into the whole project editor, and beside the list it
+          made the page four screens long. Both stay mounted, so a half-built project survives a
+          look at the list. */}
       <div className="max-w-[46rem]">
         <SubPage shown={part === 'all'}>
           <EveryProject />
@@ -116,13 +116,10 @@ export function OfficerProjectsPage({ part }: { part: Part }) {
         <SubPage shown={part === 'new'}>
           <CreateProject />
         </SubPage>
-        <SubPage shown={part === 'again'}>
-          <DuplicateProject />
-        </SubPage>
       </div>
 
-      {/* Mounted only while it's open, unlike the three above: a project just made on one of
-          them has to be on this list, and there's no long form here to lose. */}
+      {/* Mounted only while it's open, unlike the two above: a project just made has to be on
+          this list. */}
       {part === 'organize' && <OrganizeProjects />}
     </>
   )
@@ -231,7 +228,6 @@ function CreateForm({ onCreated }: { onCreated: (created: Created) => void }) {
       slug: value('slug'),
       title: value('title'),
       summary: value('summary'),
-      season: value('season'),
       competition: value('competition'),
       description,
       discordRoleId: value('discordRoleId'),
@@ -344,19 +340,6 @@ function CreateForm({ onCreated }: { onCreated: (created: Created) => void }) {
         </div>
 
         <div className="grid-fluid gap-4 [--col-min:14rem]">
-          <div>
-            <label htmlFor={`${id}-season`} className={labelClass}>
-              SEASON
-            </label>
-            <input
-              id={`${id}-season`}
-              name="season"
-              maxLength={40}
-              placeholder="Season"
-              className={fieldClass}
-              disabled={sending}
-            />
-          </div>
           <div>
             <div className="mb-1.5 flex items-center gap-1 [&>label]:mb-0">
               <label htmlFor={`${id}-competition`} className={labelClass}>
@@ -520,6 +503,8 @@ function SetUpProject({
     // Always empty here, and deliberately not part of the draft: a document needs a title, a
     // credit and a project to hang off, and this component is the editor that has all three.
     documents: [],
+    semesters: [{ termYear: project.termYear, termSeason: project.termSeason }],
+    history: [],
   })
   const [dirty, setDirty] = useState(false)
   const { guard, dialog } = useUnsavedGuard(dirty)
@@ -640,334 +625,20 @@ function SetUpProject({
 }
 
 /**
- * Running last term's project again this term.
+ * The way into any project's manage page, for an officer who isn't on it.
  *
- * The club's builds don't fit in a semester, and the dashboard asks every project which term
- * it belongs to. So a build that carries on is several rows, one per term. This is how the
- * next row gets made without retyping a write-up somebody spent an afternoon on.
+ * It points at the lead's own URL rather than an officer-only copy: they're doing the same thing
+ * to the same project. What's running, and the archive behind a button with its count on it.
  *
- * The writing comes across; the people don't. Everything descriptive is copied, gallery and
- * resource links included. Members, teams and events aren't: a new term is when people
- * decide again, and a copy that re-enrolled last spring's roster would put a project back on
- * the dashboard of somebody who has graduated.
- *
- * It lands in the same editor the create form ends in, because the first thing anybody does
- * after duplicating is change the summary.
- */
-function DuplicateProject() {
-  const [created, setCreated] = useState<Created | null>(null)
-
-  if (created) {
-    return (
-      <SetUpProject
-        created={created}
-        onFinished={() => {
-          setCreated(null)
-        }}
-      />
-    )
-  }
-
-  return <DuplicateForm onCreated={setCreated} />
-}
-
-const SEASON_LABEL = { SPRING: 'Spring', SUMMER: 'Summer', FALL: 'Fall' }
-
-function DuplicateForm({
-  onCreated,
-}: {
-  onCreated: (created: Created) => void
-}) {
-  const id = useId()
-  const projects = useApi<ApiProject[]>('/projects?limit=100')
-  const [sourceId, setSourceId] = useState('')
-  const [state, setState] = useState<
-    { status: 'idle' } | { status: 'sending' } | { status: 'failed'; message: string }
-  >({ status: 'idle' })
-
-  const source =
-    projects.status === 'ready'
-      ? projects.data.find((project) => project.id === sourceId)
-      : undefined
-
-  const submit = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-
-    const data = new FormData(event.currentTarget)
-    const value = (name: string) => {
-      const raw = data.get(name)
-      return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined
-    }
-
-    const year = value('termYear')
-    const season = value('termSeason')
-
-    setState({ status: 'sending' })
-    postJson<ApiManagedProject>(`/officer/projects/${sourceId}/duplicate`, {
-      slug: value('slug'),
-      title: value('title'),
-      season: value('season') ?? null,
-      // Left off when blank, like `title` and unlike `season`: nothing sent means the server
-      // carries the original's role across, which is what running the same build again almost
-      // always wants.
-      discordRoleId: value('discordRoleId'),
-      // Both or neither — the server refuses a season with no year, because that lands the
-      // project in a term nobody chose and it vanishes from every dashboard rather than
-      // erroring.
-      ...(year && season ? { termYear: Number(year), termSeason: season } : {}),
-    })
-      .then((project) => {
-        setState({ status: 'idle' })
-        onCreated({
-          project,
-          // The copy carries the original's write-up, but the create response doesn't include
-          // `description` and unlike the create form there's nothing typed here to hand over.
-          // The editor re-reads the project, so this only decides what it shows for the
-          // instant before that lands.
-          description: null,
-          mine: false,
-          images: [],
-          links: [],
-          failures: [],
-        })
-      })
-      .catch((error: unknown) => {
-        // Nothing is reset: a taken slug is one word to change rather than the whole form
-        // again.
-        setState({ status: 'failed', message: explain(error) })
-      })
-  }
-
-  const sending = state.status === 'sending'
-
-  return (
-    <FormPanel>
-      <p className="text-faint mb-4 font-mono text-[10px] font-medium tracking-[0.16em]">
-        RUN ONE AGAIN NEXT TERM
-      </p>
-      <p className="text-dim mb-4 text-[13px] leading-[1.6] text-pretty">
-        Copies a project&rsquo;s writing, pictures and links into a new one
-        for a new semester.
-      </p>
-
-      <form onSubmit={submit} className="space-y-4">
-        <div>
-          <label htmlFor={`${id}-source`} className={labelClass}>
-            COPY FROM
-          </label>
-          <select
-            id={`${id}-source`}
-            className="select border-rule bg-base-200 w-full text-sm"
-            value={sourceId}
-            required
-            disabled={sending || projects.status !== 'ready'}
-            onChange={(event) => {
-              setSourceId(event.target.value)
-            }}
-          >
-            <option value="">
-              {projects.status === 'loading'
-                ? 'Loading…'
-                : projects.status === 'error'
-                  ? "Couldn't load the list"
-                  : 'Pick a project'}
-            </option>
-            {projects.status === 'ready' &&
-              projects.data.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.title} — {SEASON_LABEL[project.termSeason]} {project.termYear}
-                </option>
-              ))}
-          </select>
-        </div>
-
-        <div className="grid-fluid gap-4 [--col-min:14rem]">
-          <div>
-            {/* "NEW" on all four of these, because the create panel above is on screen at the
-                same time and carries a TITLE, a SLUG and a SEASON of its own. Two identical
-                labels on one page is a form somebody fills in the wrong half of. */}
-            <label htmlFor={`${id}-dup-title`} className={labelClass}>
-              NEW TITLE
-            </label>
-            {/* Keyed on the source so picking a different one refills it: this is
-                uncontrolled, and without the key React keeps whatever the previous choice
-                put there. */}
-            <input
-              key={sourceId}
-              id={`${id}-dup-title`}
-              name="title"
-              maxLength={160}
-              defaultValue={source?.title ?? ''}
-              placeholder="New title"
-              className={fieldClass}
-              disabled={sending}
-            />
-          </div>
-          <div>
-            <div className="mb-1.5 flex items-center gap-1 [&>label]:mb-0">
-              <label htmlFor={`${id}-dup-slug`} className={labelClass}>
-                NEW SLUG — THE URL, /projects/…
-              </label>
-              <InfoTip label="New slug">Has to be new — the original keeps its own.</InfoTip>
-            </div>
-            <input
-              id={`${id}-dup-slug`}
-              name="slug"
-              required
-              maxLength={60}
-              pattern="[a-z0-9]+(-[a-z0-9]+)*"
-              title="Lowercase words joined by hyphens"
-              placeholder="New slug"
-              className={fieldClass}
-              disabled={sending}
-            />
-            {/* The one field with no sensible default. Two projects can't share a URL, so the
-                officer has to say how this one differs. */}
-          </div>
-        </div>
-
-        <div className="grid-fluid gap-4 [--col-min:11rem]">
-          <div>
-            <label htmlFor={`${id}-dup-season`} className={labelClass}>
-              NEW SEASON — THE LABEL
-            </label>
-            <input
-              id={`${id}-dup-season`}
-              name="season"
-              maxLength={40}
-              placeholder="New season"
-              className={fieldClass}
-              disabled={sending}
-            />
-          </div>
-          <div>
-            <label htmlFor={`${id}-dup-term-season`} className={labelClass}>
-              TERM
-            </label>
-            <select
-              id={`${id}-dup-term-season`}
-              name="termSeason"
-              className="select border-rule bg-base-200 w-full text-sm"
-              defaultValue=""
-              disabled={sending}
-            >
-              <option value="">This term</option>
-              <option value="SPRING">Spring</option>
-              <option value="SUMMER">Summer</option>
-              <option value="FALL">Fall</option>
-            </select>
-          </div>
-          <div>
-            <div className="mb-1.5 flex items-center gap-1 [&>label]:mb-0">
-              <label htmlFor={`${id}-dup-term-year`} className={labelClass}>
-                YEAR
-              </label>
-              <InfoTip label="Term and year">Leave both blank for the current term.</InfoTip>
-            </div>
-            <input
-              id={`${id}-dup-term-year`}
-              name="termYear"
-              type="number"
-              min={2000}
-              max={2100}
-              placeholder="Year"
-              className={fieldClass}
-              disabled={sending}
-            />
-            {/* The two together or neither: leaving both alone stamps the term the club is
-                in, which is what duplicating usually means. */}
-          </div>
-        </div>
-
-        <div>
-          <label htmlFor={`${id}-dup-discord`} className={labelClass}>
-            NEW DISCORD ROLE
-          </label>
-          {/* Blank carries the original's across, the same rule NEW TITLE follows — the same
-              build next semester is the same crew in the same channel. Left empty rather than
-              prefilled because the list this panel reads is the public one, and a role id has
-              no business on an unauthenticated route just to populate a box. */}
-          <input
-            id={`${id}-dup-discord`}
-            name="discordRoleId"
-            inputMode="numeric"
-            pattern="\d{17,20}"
-            placeholder="New Discord role ID"
-            className={fieldClass}
-            disabled={sending}
-          />
-        </div>
-
-        <button
-          type="submit"
-          disabled={sending || !sourceId}
-          className="btn btn-primary btn-cta w-full px-6 py-3.5 text-[13px] font-semibold disabled:opacity-60"
-        >
-          {sending ? 'COPYING…' : 'DUPLICATE IT'}
-        </button>
-
-        {state.status === 'failed' && (
-          <p role="status" className="text-[13px]">
-            {state.status === 'failed' && (
-              <span className="text-error">{state.message}</span>
-            )}
-          </p>
-        )}
-      </form>
-    </FormPanel>
-  )
-}
-
-// ---------------------------------------------------------- every project
-
-/** Calendar order, for sorting. `Season` is declared in this order on the server, so a term
-    sorts chronologically as `(termYear, SEASON_ORDER)`. */
-const SEASON_ORDER = { SPRING: 0, SUMMER: 1, FALL: 2 }
-
-/** Newest term first, then alphabetical inside a term. */
-const byTerm = (a: ApiProject, b: ApiProject) =>
-  b.termYear - a.termYear ||
-  SEASON_ORDER[b.termSeason] - SEASON_ORDER[a.termSeason] ||
-  a.title.localeCompare(b.title)
-
-/**
- * Every project the club has, and the way into managing one.
- *
- * The rail lists the projects you're on and draws MANAGE under a lead's rank — and an
- * officer is routinely on none of them. So `/dashboard/projects/:slug/manage` has always
- * handled an officer with no membership row, and until this panel there was no link to it.
- *
- * It points at the lead's own URL rather than an officer-only copy. The board reaches the
- * same page the lead reaches, because they're doing the same thing to the same project.
- *
- * This semester's builds, and the rest behind a button — the shape `/projects` already uses:
- * the club has fifty-odd projects and runs a handful at a time. The count sits on the button
- * because "there are more" and "there are fifty-five more" are different things to know.
- *
- * Unlike the public page's archive this splits a list it has already fetched rather than
- * making a second request: one `/projects` answer is the whole club, and the panel needs the
- * full set to count what it's hiding.
+ * ORGANIZE's list rather than the public one, since a hidden project is on this one only.
  */
 function EveryProject() {
-  const { membership } = useOutletContext<DashboardContext>()
-  const projects = useApi<ApiProject[]>('/projects?limit=100')
+  const list = useApi<ApiOrganizer>('/officer/organize')
   const [pastOpen, setPastOpen] = useState(false)
 
-  const term = membership.status === 'ready' ? membership.data.term : null
-  const all = projects.status === 'ready' ? [...projects.data].sort(byTerm) : []
-
-  // With the term still in flight, nothing is hidden. The same rule the dues padlocks follow:
-  // an unanswered question must not read as "no projects this semester", which is what
-  // splitting on a null term would draw.
-  const running =
-    term === null
-      ? all
-      : all.filter(
-          (project) =>
-            project.termYear === term.year &&
-            project.termSeason === term.season,
-        )
-  const earlier = all.filter((project) => !running.includes(project))
+  const all = list.status === 'ready' ? list.data.projects : []
+  const running = all.filter((project) => project.status === 'IN_PROGRESS')
+  const archived = all.filter((project) => project.status === 'ARCHIVED')
 
   return (
     <FormPanel>
@@ -975,9 +646,9 @@ function EveryProject() {
         EVERY PROJECT
       </p>
 
-      {projects.status === 'loading' ? (
+      {list.status === 'loading' ? (
         <div aria-busy="true" className="bg-base-300 h-24 animate-pulse" />
-      ) : projects.status === 'error' ? (
+      ) : list.status === 'error' ? (
         <p className="text-dim text-sm leading-[1.7]">
           We couldn&rsquo;t load the projects just now. Try again in a moment.
         </p>
@@ -987,39 +658,34 @@ function EveryProject() {
             <p className="text-dim text-sm leading-[1.7] text-pretty">
               {all.length === 0
                 ? 'There are no projects yet. Start one under NEW PROJECT.'
-                : 'Nothing is running this semester.'}
+                : 'Nothing is running right now.'}
             </p>
           ) : (
             <ProjectRows projects={running} />
           )}
 
-          {earlier.length > 0 && (
+          {archived.length > 0 && (
             <div className="border-rule mt-4 border-t pt-4">
-              {pastOpen ? (
-                <>
-                  <div className="mb-1 flex flex-wrap items-baseline justify-between gap-3">
-                    <p className="text-faint font-mono text-[10px] font-medium tracking-[0.16em]">
-                      EARLIER SEMESTERS
-                    </p>
-                    <PastButton
-                      onClick={() => {
-                        setPastOpen(false)
-                      }}
-                    >
-                      HIDE PAST PROJECTS
-                    </PastButton>
-                  </div>
-                  <ProjectRows projects={earlier} showTerm />
-                </>
-              ) : (
+              {/* One button in both states, so pressing it doesn't take the focus with it. */}
+              <div className="flex flex-wrap items-baseline justify-between gap-3">
+                {pastOpen && (
+                  <p className="text-faint font-mono text-[10px] font-medium tracking-[0.16em]">
+                    ARCHIVED
+                  </p>
+                )}
                 <PastButton
+                  key="toggle"
+                  open={pastOpen}
                   onClick={() => {
-                    setPastOpen(true)
+                    setPastOpen(!pastOpen)
                   }}
                 >
-                  {`SHOW PAST PROJECTS (${String(earlier.length)})`}
+                  {pastOpen
+                    ? 'HIDE PAST PROJECTS'
+                    : `SHOW PAST PROJECTS (${String(archived.length)})`}
                 </PastButton>
-              )}
+              </div>
+              {pastOpen && <ProjectRows projects={archived} />}
             </div>
           )}
         </>
@@ -1028,37 +694,21 @@ function EveryProject() {
   )
 }
 
-/**
- * The rows themselves.
- *
- * `showTerm` is off for this semester's list, where every row carries the same term and
- * printing it four times says nothing, and on for the archive, where it's the only thing
- * telling one year's rover from the next.
- */
-function ProjectRows({
-  projects,
-  showTerm = false,
-}: {
-  projects: ApiProject[]
-  showTerm?: boolean
-}) {
+function ProjectRows({ projects }: { projects: ApiOrganizedProject[] }) {
   return (
     <ul className="divide-rule divide-y">
       {projects.map((project) => (
-        <li
-          key={project.id}
-          className="flex items-center justify-between gap-4 py-2.5"
-        >
+        <li key={project.id} className="flex items-center justify-between gap-4 py-2.5">
           <div className="min-w-0">
             <p className="truncate text-sm font-medium">{project.title}</p>
-            {showTerm && (
-              <p className="text-faint font-mono text-[10px] font-medium tracking-[0.14em] uppercase">
-                {SEASON_LABEL[project.termSeason]} {project.termYear}
-              </p>
-            )}
+            <p className="text-faint text-[12px]">
+              {spanOf(project.semesters)}
+              {project.hidden && ' · Hidden'}
+            </p>
           </div>
           <Link
             to={`/dashboard/projects/${project.slug}/manage`}
+            aria-label={`Manage ${project.title}`}
             className="text-faint hover:text-primary shrink-0 font-mono text-[10px] font-medium tracking-[0.14em] transition-colors duration-200"
           >
             MANAGE
@@ -1071,10 +721,19 @@ function ProjectRows({
 
 /** Drawn the same way in both of its states, like the archive control on `/projects` that
     this borrows its wording from. */
-function PastButton({ children, onClick }: { children: string; onClick: () => void }) {
+function PastButton({
+  open,
+  children,
+  onClick,
+}: {
+  open: boolean
+  children: string
+  onClick: () => void
+}) {
   return (
     <button
       type="button"
+      aria-expanded={open}
       onClick={onClick}
       className="border-rule text-faint hover:text-primary hover:border-primary cursor-pointer border px-4 py-2 font-mono text-[10px] font-medium tracking-[0.14em] transition-colors duration-200"
     >

@@ -4,7 +4,7 @@ import { MemoryRouter, Outlet, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { OfficerRolesPage } from './OfficerRolesPage'
 import type { DashboardContext } from '../../components/dashboard/DashboardLayout'
-import type { ApiTerm, UserRole } from '../../lib/api/api'
+import type { ApiOrganizedProject, ApiTerm, UserRole } from '../../lib/api/api'
 import { bodyOf, urlOf } from '../../test/stubFetch'
 
 /**
@@ -196,7 +196,7 @@ function stubDesk(over: Record<string, unknown> = {}) {
       )
     }
     if (url.endsWith('/team')) return json(TEAM_VIEW)
-    if (url.includes('/projects?')) return json(PROJECTS)
+    if (url.includes('/officer/organize')) return json({ projects: PROJECTS, suggestions: [] })
     return json({})
   })
 }
@@ -204,41 +204,26 @@ function stubDesk(over: Record<string, unknown> = {}) {
 const project = (
   id: string,
   title: string,
-  termYear: number,
-  termSeason: 'SPRING' | 'SUMMER' | 'FALL',
-) => ({
+  status: ApiOrganizedProject['status'],
+  semesters: ApiOrganizedProject['semesters'],
+): ApiOrganizedProject => ({
   id,
   slug: title.toLowerCase(),
   title,
-  summary: null,
-  season: null,
-  termYear,
-  termSeason,
-  competition: null,
-  status: 'IN_PROGRESS',
-  coverUrl: null,
-  coverFromGallery: false,
-  coverFocalX: 50,
-  coverFocalY: 50,
-  coverZoom: 1,
-  galleryHeading: null,
-  resourcesHeading: null,
-  teamHeading: null,
-  featured: false,
-  startedAt: null,
-  completedAt: null,
+  status,
+  hidden: false,
+  pinned: false,
+  semesters,
 })
 
-/**
- * Two terms and three builds, sent in the order `/projects` really sends them — the landing
- * page's order, not the picker's. The list is what makes the search worth testing at all: one
- * title that's a prefix of nothing, one older term to find by year, and two rows to tell the
- * sort from the wire order.
- */
+/** Two running and one over, sent newest semester first as the officers' list has them. */
 const PROJECTS = [
-  project('p3', 'Combat Bot', 2034, 'SPRING'),
-  project('p1', 'Rover', 2035, 'FALL'),
-  project('p2', 'Rocketry', 2035, 'FALL'),
+  project('p1', 'Rover', 'IN_PROGRESS', [
+    { termYear: 2035, termSeason: 'FALL' },
+    { termYear: 2034, termSeason: 'FALL' },
+  ]),
+  project('p3', 'Combat Bot', 'ARCHIVED', [{ termYear: 2034, termSeason: 'SPRING' }]),
+  project('p2', 'Rocketry', 'IN_PROGRESS', [{ termYear: 2035, termSeason: 'FALL' }]),
 ]
 
 /**
@@ -714,8 +699,8 @@ describe('the project picker', () => {
     })
   }
 
-  /** The current term first, and the wire order is not it. */
-  it('opens on the newest term', async () => {
+  /** What a lead is nearly always for. */
+  it('puts running projects first', async () => {
     await openPage()
 
     const rows = leadPanel()
@@ -725,12 +710,12 @@ describe('the project picker', () => {
 
     expect(rows).toEqual([
       'Rocketry Fall 2035',
-      'Rover Fall 2035',
-      'Combat Bot Spring 2034',
+      'Rover Fall 2034 – Fall 2035',
+      'Combat Bot Archived · Spring 2034',
     ])
   })
 
-  it('narrows on the title, and on the term', async () => {
+  it('narrows on the title, and on the line beside it', async () => {
     await openPage()
 
     fireEvent.change(leadPanel().getByLabelText('PROJECT'), {
@@ -744,10 +729,9 @@ describe('the project picker', () => {
       leadPanel().queryByRole('button', { name: /^Rocketry/ }),
     ).not.toBeInTheDocument()
 
-    // The term is matched as well as printed, which is the point of it being
-    // there: a build that runs for years is several rows with one name.
+    // What's printed beside the title is matched too.
     fireEvent.change(leadPanel().getByLabelText('PROJECT'), {
-      target: { value: '2034' },
+      target: { value: 'archived' },
     })
 
     expect(

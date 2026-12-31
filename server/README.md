@@ -221,8 +221,8 @@ List routes take `?limit=` (max 100) and `?offset=`.
 | `GET /api/members/:slug` | Adds only projects where the member is approved for public listing |
 | `GET /api/officers` | `{ seats, officers }`: every seat in board order and who holds one. `photoUrl` prefers the linked account's photo |
 | `GET /api/officers/past` | The past officers list, `{ officers, older }`, newest term first. `?years=` (terms, default 2), `&all=1` |
-| `GET /api/projects` | `?status= &season= &featured=true &term=current\|other &cover=true &images=true &description=true`. `term` is resolved from the academic calendar; `other` is everything not current, newest first. `cover=true` adds the first gallery image, `images=true` the whole gallery, `description=true` the write-up. Cover columns and section headings are always included |
-| `GET /api/projects/:slug` | Adds description and members approved for public listing |
+| `GET /api/projects` | `?status=IN_PROGRESS\|ARCHIVED &cover=true &images=true &description=true`. Hidden projects and rows merged into another are left out. Running ones first, pinned at the top; `status=ARCHIVED` reads from the last semester each ran. `cover=true` adds the first gallery image, `images=true` the whole gallery, `description=true` the write-up. Cover columns, section headings and `semesters` are always included |
+| `GET /api/projects/:slug` | Adds description, `history` by semester, and members approved for public listing. An address the project used to have answers with it too, and `slug` says where it is now. Hidden is a 404 |
 | `GET /api/terms/current` · `/api/terms/:year/:season` | A term's start, end and finals week as instants, for the meeting date picker. Years more than one from now are a 404 |
 | `GET /api/events` | `?when=upcoming\|past\|all &type= &from= &to=`. Published rows, plus project meetings (from `src/projects/meetings.ts`) when both `from` and `to` are given and the project has `meetingsPublic`. Windows match by overlap. Meeting ids start `meeting:` and can't be edited |
 | `GET /api/events/:slug` | Published only |
@@ -278,7 +278,10 @@ public block in `src/app.ts`, so no shared-cache headers reach them.
 | `POST /api/dues/checkout` | `{ plan: SEMESTER\|YEAR }` → a Stripe payment intent |
 | `POST /api/dues/sync` | `{ paymentIntentId }` → asks Stripe how it went |
 | `POST /api/dues/activate` | Claims the free window; promotes a `GUEST` like paying |
-| `GET /api/me/projects` | Memberships with rank, team and a `current` term flag |
+| `GET /api/me/projects` | Memberships with rank and team; `current` is whether the project is running |
+| `GET /api/me/projects/:slug` | A project's page, for its crew and officers when it's hidden |
+| `GET /api/me/history` | Every past semester I was on a project |
+| `GET /api/me/rejoins` | Projects a new semester took me off, with the date the place is held until |
 | `GET /api/me/events` | `?from= &to=`. Published events, this member's projects' unpublished ones, and visible meetings |
 | `GET /api/me/print-requests` | Newest first, drafts left out; `fileId` null once settled |
 | `GET /api/me/print-allowance` | Grams left this term, computed |
@@ -299,11 +302,13 @@ public block in `src/app.ts`, so no shared-cache headers reach them.
 
 | Route | Notes |
 | --- | --- |
-| `POST /api/projects/:id/join` | Any signed-in account; no dues check. Joins unlisted and syncs the Discord crew role |
+| `POST /api/projects/:id/join` | Any signed-in account; no dues check. Syncs the Discord crew role. Somebody who was on it before gets their team, title and public listing back; anybody else joins unlisted |
+| `DELETE /api/projects/:id/rejoin` | Not coming back this semester. Gives up the place and the Discord role now |
 | `DELETE /api/projects/:id/members/me` | Leave. The only lead may leave; officers get a DM |
 | `GET /api/projects/:id/team` | Members only. Full roster, including unlisted members and their `publiclyListed` status; no emails |
 | `PATCH /api/projects/:id/members/:userId/visibility` | `{ publiclyListed: boolean }`. Officer or project lead; team leads only for plain members on their own team. Management dues checks still apply |
-| `PATCH /api/projects/:id` | Project lead. Slug and `featured` aren't editable. Takes the meeting schedule (a `meetingRepeat` pattern with its fields and both times, plus `meetingTimes` for days on other hours, or `meetingRepeat: null` to clear it), `meetingsPublic` (officers only), `discordRoleId` (pushes role changes immediately), the cover and its framing, and section headings. Returns `managedProjectSelect` plus `description` |
+| `PATCH /api/projects/:id` | Project lead. The slug isn't editable. A lead may set `status` to `ARCHIVED`; only an officer sets it back. Takes the meeting schedule (a `meetingRepeat` pattern with its fields and both times, plus `meetingTimes` for days on other hours, or `meetingRepeat: null` to clear it), `meetingsPublic` (officers only), `discordRoleId` (pushes role changes immediately), the cover and its framing, and section headings. Returns `managedProjectSelect` plus `description` |
+| `POST /api/projects/:id/meetings/keep` | Project lead. Last semester's schedule still holds; until then no calendar shows it |
 | `GET /api/projects/:id/meetings` | Project lead. The rest of the term's meetings from the start of today, cancelled ones marked |
 | `PUT /api/projects/:id/meetings/:date/cancel` · `DELETE` | Project lead. Calls off, or restores, the meeting on one campus date (`YYYY-MM-DD`) with an optional `reason`. 404 if the schedule has no meeting that day |
 | `POST /api/projects/:id/cover` | Project lead. Multipart; replaces and deletes the old upload |
@@ -312,7 +317,7 @@ public block in `src/app.ts`, so no shared-cache headers reach them.
 | `PATCH` / `DELETE /api/projects/:id/images/:imageId` | Project lead. Caption and framing (each only if sent), or remove |
 | `PATCH /api/projects/:id/links` | Project lead. Replaces the resources list, max 10 |
 | `POST /api/projects/:id/documents` · `PATCH`/`DELETE /documents/:docId` · `POST /documents/:docId/file` | Project lead. Publish, edit, withdraw or revise a document |
-| `DELETE /api/projects/:id` | Project lead. Deletes uploaded gallery images and the cover too |
+| `DELETE /api/projects/:id` | Officers. Every earlier semester goes too, with uploaded images and documents |
 | `POST /api/projects/:id/teams` · `PATCH`/`DELETE /api/teams/:id` | Project lead |
 | `PATCH` / `DELETE /api/projects/:id/members/:userId` | Project lead (officers too). Rank up to `TEAM_LEAD`; `title` is free text under the same rules as the profile's, with a lead title needing a lead rank on this project. A lead may change their own row's title, nothing else on it |
 | `POST` / `DELETE /api/teams/:id/members/:userId` | Team lead, own team, plain members only |
@@ -325,7 +330,6 @@ All officer-only (`requireOfficer`, which includes the dues check).
 | Route | Notes |
 | --- | --- |
 | `POST /api/officer/projects` | Create. `summary` and the meeting schedule are required. `discordRoleId` goes through `assertUsableRole`, which refuses the club's own roles and ids that aren't roles in the guild (skipped if Discord is down) |
-| `POST /api/officer/projects/:id/duplicate` | Copies writing, schedule, links, gallery bytes and Discord role to a new term; not people, teams or events. Resets status and `featured` |
 | `PATCH /api/officer/projects/:id/members/:userId/rank` | `PROJECT_LEAD` or `MEMBER`. 409 naming the incumbent |
 | `GET /api/officer/members` | `?query=` (2+ characters), matching name, email or Discord handle; ten results |
 | `POST /api/officer/members/:id/membership` | Grant a term with no money: a zero-amount `DuesPayment` recording who granted it |
@@ -367,11 +371,11 @@ All officer-only (`requireOfficer`, which includes the dues check).
 | `POST /api/officer/past-officers/:id/move` | `{ direction: 'up' \| 'down' }` within the term |
 | `PATCH /api/officer/past-officers/terms` | `{ from, to }` renames a term on every row; onto an existing term merges them |
 | `POST` / `DELETE /api/officer/past-officers/:id/photo` | A headshot, shown when no linked account has one |
-| `GET /api/officer/organize` | Every project with the rows merged into it counted as one, and the merges its names suggest. Nothing public reads what this route writes yet. Writes to the list answer with it |
+| `GET /api/officer/organize` | Every project, hidden ones included, and the merges their names suggest. Every write here answers with it and shows on the site at once |
 | `POST /api/officer/organize/preview` · `/merge` | `{ ids }`, and `{ ids, title, slug }` to do it. The newest row stays; the rest point at it through `mergedIntoId` and keep their own rosters and pictures. 409 when two share a semester |
-| `PATCH /api/officer/organize/:id` · `POST /:id/split` | `archived`, `hidden`, `pinned`, `title`, `slug`; split takes a merged row back out |
-| `GET /api/officer/organize/:id` | A project's semesters and who was on each. Semester writes answer with this |
-| `POST /api/officer/organize/:id/semesters` · `PUT`/`DELETE …/:year/:season` · `POST …/people` · `DELETE …/people/:person` | Add a semester the site never had, write its `update` and `results`, add people by name or account. `:id` is the row that holds the semester |
+| `PATCH /api/officer/organize/:id` · `POST /:id/split` | `status`, `hidden`, `pinned`, `title`, `slug`; an address a project leaves keeps finding it. Split takes a merged row back out, archived |
+| `GET /api/projects/:id/history` | Project lead. A project's semesters and who was on each. Semester writes answer with this |
+| `POST /api/projects/:id/semesters` · `PUT`/`DELETE …/:year/:season` · `POST …/people` · `DELETE …/people/:person` | Project lead. Add a semester the site never had, write its `update` and `results`, add people by name or account. `:id` is the row that holds the semester |
 | `GET /api/officer/semesters/:year` | The three terms and their source (`override`, `calendar`, `fallback`), plus finals dates and source (null when unset) |
 | `PUT` / `DELETE /api/officer/semesters/:year/:season` | Club dates that override UCF's feed. Finals dates both or neither, inside the term. Flushes the semester cache. Affects future payments only |
 | `PATCH /api/lab` | `{ open }`. Opening is a 409 between 10pm and 8am Orlando time; closing always works; no-op writes nothing. Renames the Discord channel first and writes the row only if that worked: a 429 carries the rename cooldown (two per ten minutes), a 502 names Manage Channels. The sign in the channel is edited in place either way, and mentions nobody |
@@ -613,7 +617,7 @@ src/
 | `routes/public/` | anyone | `content.ts`, `forms.ts`, `files.ts`, `lab.ts` |
 | `routes/account/` | someone managing their own account | `auth.ts`, `signup.ts`, `account.ts` |
 | `routes/member/` | signed-in members, behind the dues gate (`survey.ts` excepted) | `me.ts`, `dues.ts`, `survey.ts`, `print.ts`, `printDrafts.ts`, `equipment.ts` |
-| `routes/projects/` | project members and leads | `projectManage.ts`, `eventManage.ts` |
+| `routes/projects/` | project members and leads | `projectManage.ts`, `projectHistory.ts`, `eventManage.ts` |
 | `routes/officer/` | officers | `officer.ts`, `surveyAdmin.ts`, `heroSlides.ts`, `frontPage.ts`, `sponsorsAdmin.ts`, `aboutPage.ts`, `pastOfficers.ts` |
 | `routes/webhooks/` | Stripe and Discord by signature, OpenProject by shared secret | `stripeWebhook.ts`, `discordInteractions.ts`, `openproject.ts` |
 

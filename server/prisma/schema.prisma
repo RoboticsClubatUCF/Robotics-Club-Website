@@ -188,6 +188,7 @@ model User {
   termVisits           TermVisit[]
   documentsAuthored    ProjectDocumentAuthor[]
   projectHistory       ProjectSemesterPerson[]
+  projectRejoins       ProjectRejoin[]
   slicerProfiles       SlicerProfile[]
   slicerTraining       SlicerTraining?
 
@@ -264,10 +265,10 @@ model PastOfficer {
 
 // ------------------------------------------------------------------ projects
 
+/// Running or over. Nothing expires by date: a lead or an officer archives a project, and only an
+/// officer brings one back.
 enum ProjectStatus {
-  CONCEPT
   IN_PROGRESS
-  COMPLETED
   ARCHIVED
 }
 
@@ -280,26 +281,12 @@ model Project {
   /// `web/src/lib/projects/projectProse.ts` grew a parser. Stored raw; nothing on the server reads
   /// or renders it.
   description String?
-  season      String? // e.g. "2025-2026"
 
-  /// The term this project is being built for — and the only thing that can answer "is this one of
-  /// ours now".
+  /// The semester this project is on: the one its roster and its meetings belong to.
   ///
-  /// Two columns about when, and the split is the point: `season` above is free text a lead types,
-  /// and the rows prove it — the seed alone carries "Spring 2026", "June 2026", "Season-long" and
-  /// "Year-round". It prints well under a title and compares, sorts and filters not at all.
-  /// `season` prints; this pair decides. Same `(termYear, termSeason)` that `DuesPayment` carries,
-  /// so one `currentTerm()` answers what is current across dues, print allowances and projects
-  /// rather than three ideas of the club's year drifting apart.
-  ///
-  /// Required, unlike every other descriptive column here, and deliberately so: a nullable term is
-  /// a project that silently never reads as current and nobody notices for a semester. Existing
-  /// rows were stamped once from `startedAt ?? createdAt` by the migration that added these, and
-  /// nothing re-derives them — a build that runs on into the next term is either edited forward or
-  /// duplicated, and both are decisions a person makes.
-  ///
-  /// No index. `DuesPayment` carries one because it grows a row per member per term; this table
-  /// grows a handful a year and Postgres will sequential-scan it whatever the plan says.
+  /// Not when it started, and not whether it's running, which is `status`. The semester reset
+  /// (`src/projects/semesterReset.ts`) moves it on when a new one begins, after filing the old
+  /// roster under `semesters`. Between semesters it still names the last one.
   termYear   Int    @map("term_year")
   termSeason Season @map("term_season")
 
@@ -345,7 +332,6 @@ model Project {
   resourcesHeading String? @map("resources_heading")
   teamHeading      String? @map("team_heading")
 
-  featured    Boolean   @default(false)
   startedAt   DateTime? @map("started_at")
   completedAt DateTime? @map("completed_at")
 
@@ -416,30 +402,27 @@ model Project {
   /// shows up without anybody remembering to say so.
   meetingsPublic Boolean @default(true) @map("meetings_public")
 
+  /// The schedule came over from last semester and the lead hasn't said it still holds. No
+  /// calendar shows a meeting until they do, or fall's Tuesdays would print all through spring.
+  /// Any write to the schedule clears it.
+  meetingsCarried Boolean @default(false) @map("meetings_carried")
+
   /// The Discord role this project's crew carries, or null for a project the club does not run a
   /// role for. Whoever is a `ProjectMember` here is given it and whoever leaves loses it — see
   /// `src/discord/discordRoles.ts`.
   ///
-  /// Deliberately not `@unique`. A build that runs three semesters is three rows sharing one role,
-  /// which is the entire point of duplicating a project forward; a unique index would make the
-  /// second semester impossible. The sync unions the role across a person's memberships for exactly
-  /// that reason, so leaving last term's row does not take the role away.
+  /// Deliberately not `@unique`. The rows merged into a project usually carry its role as well, and
+  /// two projects may share a crew.
   ///
   /// Nothing in Postgres can check this is a real role — a snowflake that belongs to nobody is not
   /// an error at Discord's API, it simply matches no one for ever. The write routes check it
   /// against the guild's role list instead, which is the only place the mistake is catchable.
   discordRoleId String? @map("discord_role_id")
 
-  /// What officers decided on the ORGANIZE page, from here down to `newSlug`. Nothing public
-  /// reads any of it yet: the site shows `status`, `title`, `slug` and the row's own term until
-  /// its pages move to one project per build.
-  ///
-  /// Null while nobody has decided, which only a row older than the page can be.
-  archived Boolean?
-  /// Off the public pages, and still running for its crew and the officers.
-  hidden   Boolean  @default(false)
-  /// First on the projects list. Not `featured`, which already orders the live one.
-  pinned   Boolean  @default(false)
+  /// Off the public pages and calendars, and still running for its crew and the officers.
+  hidden Boolean @default(false)
+  /// First on the projects list.
+  pinned Boolean @default(false)
 
   /// The newer row this one is an earlier semester of, once an officer has merged them. The row
   /// keeps its roster, write-up and pictures, so splitting it out again is clearing this.
@@ -451,14 +434,12 @@ model Project {
   mergedInto   Project?  @relation("mergedProjects", fields: [mergedIntoId], references: [id], onDelete: SetNull)
   mergedFrom   Project[] @relation("mergedProjects")
 
-  /// The name and address picked for the merged project, or null to keep the row's own.
-  newTitle String? @map("new_title")
-  newSlug  String? @unique @map("new_slug")
-
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   semesters            ProjectSemester[]
+  addresses            ProjectAddress[]
+  rejoins              ProjectRejoin[]
   members              ProjectMember[]
   teams                Team[]
   events               Event[]
@@ -471,9 +452,6 @@ model Project {
   meetingTimes         ProjectMeetingTime[]
 
   @@index([status])
-  @@index([featured])
-  // Matches the default project listing order.
-  @@index([featured, startedAt])
   @@map("projects")
 }
 
@@ -482,9 +460,9 @@ model Project {
 /// Every project has one for its own term, written with the project. Officers add the ones the
 /// site never recorded.
 ///
-/// The roster of the project's own term isn't copied here. It's `ProjectMember` while people can
-/// still join and leave, and a copy would be wrong by the evening. `people` is the rest: names an
-/// officer added by hand.
+/// The roster of the project's own term isn't here yet. It's `ProjectMember` while people can
+/// still join and leave, and a copy would be wrong by the evening. The semester reset copies it
+/// into `people` as the term changes, beside anybody a lead or an officer added by hand.
 model ProjectSemester {
   id        String  @id @default(uuid(7))
   projectId String  @map("project_id")
@@ -492,6 +470,10 @@ model ProjectSemester {
 
   termYear   Int    @map("term_year")
   termSeason Season @map("term_season")
+
+  /// Somebody typed it in, for a semester the site never saw. Those can be removed; one the
+  /// project really ran on the site can't, or a press could erase its roster.
+  added Boolean @default(false)
 
   /// What happened, and how it did in competition. Plain text, either may be empty.
   update  String?
@@ -506,8 +488,9 @@ model ProjectSemester {
   @@map("project_semesters")
 }
 
-/// Somebody an officer put on a past semester's roster. The name is kept on the row because most
-/// of them never had an account, and it stays when an account goes, like a past officer's.
+/// Somebody on a past semester's roster. The name is kept on the row because plenty of them never
+/// had an account, and it stays when an account goes, like a past officer's, if the public roster
+/// was allowed to print it.
 ///
 /// A record, not a membership: `rank` here grants nothing, and no permission check reads it.
 model ProjectSemesterPerson {
@@ -518,15 +501,53 @@ model ProjectSemesterPerson {
   userId String? @map("user_id")
   user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
 
-  name  String
-  title String?
-  rank  ProjectMemberRank @default(MEMBER)
+  name     String
+  title    String?
+  rank     ProjectMemberRank @default(MEMBER)
+  /// By name, since the team may be gone. Rejoining looks for one called this.
+  teamName String?           @map("team_name")
+  /// `ProjectMember.publiclyListed` as it was. Everybody added by hand is.
+  listed   Boolean           @default(true)
 
   createdAt DateTime @default(now()) @map("created_at")
 
   @@unique([semesterId, userId])
   @@index([userId])
   @@map("project_semester_people")
+}
+
+/// An address a project used to have. The page there sends people to the one it has now, because
+/// the old one is on posters and in Discord. An address goes back to being free only when its
+/// project is deleted.
+model ProjectAddress {
+  slug      String  @id
+  projectId String  @map("project_id")
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("project_addresses")
+}
+
+/// Somebody the semester reset, or a merge, took off a roster: the dashboard asks whether they're
+/// back, and they keep the crew's Discord role until `until`.
+///
+/// Gone once they rejoin, say no, or run out of time. `endRejoins` deletes the late ones after
+/// Discord has been told, so a row past its date is a role still to take back.
+model ProjectRejoin {
+  projectId String  @map("project_id")
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId    String  @map("user_id")
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  until         DateTime
+  /// The role they had, since a merged row's could differ from the project's.
+  discordRoleId String?  @map("discord_role_id")
+
+  @@id([projectId, userId])
+  @@index([userId])
+  @@index([until])
+  @@map("project_rejoins")
 }
 
 /// How a project's meeting repeats. Which `Project.meeting*` columns each one reads is written on

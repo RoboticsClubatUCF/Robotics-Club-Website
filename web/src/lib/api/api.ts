@@ -417,23 +417,14 @@ export type ApiLabStatus = {
   buildingOpen: boolean
 }
 
-export type ProjectStatus = 'CONCEPT' | 'IN_PROGRESS' | 'COMPLETED' | 'ARCHIVED'
+export type ProjectStatus = 'IN_PROGRESS' | 'ARCHIVED'
 
-export type ApiProject = {
+/** What every read of a project carries. */
+export type ApiProjectBase = {
   id: string
   slug: string
   title: string
   summary: string | null
-  /** The free-text label a lead types: "Spring 2026", "Season-long". It prints
-      and it compares to nothing — the pair below is what decides. */
-  season: string | null
-  /**
-   * The term this project is built for — what tells last semester's rover from
-   * this semester's. `Season` is declared in calendar order, so
-   * `(termYear, termSeason)` sorts chronologically.
-   */
-  termYear: number
-  termSeason: Season
   competition: string | null
   status: ProjectStatus
   /**
@@ -458,9 +449,20 @@ export type ApiProject = {
   galleryHeading: string | null
   resourcesHeading: string | null
   teamHeading: string | null
-  featured: boolean
   startedAt: string | null
   completedAt: string | null
+}
+
+/** One semester, wherever a project's history is drawn. */
+export type ApiProjectTerm = {
+  termYear: number
+  termSeason: Season
+}
+
+/** A project as the public sees it. */
+export type ApiProject = ApiProjectBase & {
+  /** Every semester it has run, newest first. */
+  semesters: ApiProjectTerm[]
 }
 
 /**
@@ -553,6 +555,28 @@ export type ApiProjectDetail = ApiProject & {
   images: ApiProjectImage[]
   links: ApiProjectLink[]
   documents: ApiProjectDocument[]
+  history: ApiProjectPast[]
+}
+
+/** One semester on a project's public page. */
+export type ApiProjectPast = ApiProjectTerm & {
+  /** The one it's on. Its people are the project's `members`, so `people` is empty. */
+  current: boolean
+  update: string | null
+  results: string | null
+  /** Whoever the public roster may name. */
+  people: {
+    name: string
+    title: string | null
+    rank: ProjectMemberRank
+    teamName: string | null
+  }[]
+  /** What the project's page said then, when it says something else now. Markdown. */
+  writeUp: string | null
+  cover: { url: string; focalX: number; focalY: number; zoom: number } | null
+  /** Links and documents that aren't on the project now. */
+  links: ApiProjectLink[]
+  documents: ApiProjectDocument[]
 }
 
 /**
@@ -598,7 +622,14 @@ export type ApiMeetingTime = { day: string; startTime: string; endTime: string }
 
 /** A project as its members and leads see it: the public row plus the meeting
     schedule, mirroring `managedProjectSelect` in `server/src/routes/officer/officer.ts`. */
-export type ApiManagedProject = ApiProject & {
+export type ApiManagedProject = ApiProjectBase & {
+  /** The semester it's on. */
+  termYear: number
+  termSeason: Season
+  /** Off the public pages. An officer's switch. */
+  hidden: boolean
+  /** The schedule is last semester's, and on no calendar until the lead keeps it. */
+  meetingsCarried: boolean
   /**
    * The pattern, or null for no schedule, which is the only legal way for the two
    * times below to be null. The server empties whichever of the pattern fields
@@ -652,15 +683,25 @@ export type ApiMyProject = {
   /** Public roster approval; joining and Discord access do not depend on it. */
   publiclyListed: boolean
   team: { id: string; name: string } | null
-  /**
-   * Whether this project's term is the one we're in, decided by the server
-   * against UCF's calendar rather than by comparing dates here.
-   *
-   * Beside `rank` rather than inside `project` because everything in there is a
-   * stored column and this is a fact about the clock.
-   */
+  /** Whether the project is running, rather than archived. */
   current: boolean
   project: ApiManagedProject
+}
+
+/** `GET /api/me/history`: one semester I was on a project, before the one it's on now. */
+export type ApiPastSeat = ApiProjectTerm & {
+  rank: ProjectMemberRank
+  title: string | null
+  teamName: string | null
+  project: { slug: string; title: string }
+}
+
+/** `GET /api/me/rejoins`: a project a new semester took me off, while I can still say I'm back. */
+export type ApiRejoin = {
+  until: string
+  /** Whether there's a Discord role to lose. */
+  keepsRole: boolean
+  project: { id: string; slug: string; title: string }
 }
 
 export type ApiTeam = {
@@ -1603,7 +1644,6 @@ export type ApiProjectHealth = {
   id: string
   slug: string
   title: string
-  status: 'CONCEPT' | 'IN_PROGRESS' | 'COMPLETED' | 'ARCHIVED'
   leads: number
   /** Everyone on it, leads included. */
   members: number
@@ -1761,22 +1801,12 @@ export type ApiPastOfficerList = {
   seats: string[]
 }
 
-/** One semester, wherever a project's history is drawn. */
-export type ApiProjectTerm = {
-  termYear: number
-  termSeason: Season
-}
-
 /** A project on the officers' ORGANIZE page, with every row merged into it counted as one. */
 export type ApiOrganizedProject = {
   id: string
   slug: string
-  /** The name it will go by, which isn't on the public site yet if an officer picked it. */
   title: string
-  /** The address picked for it, or null for the one it has. */
-  newSlug: string | null
-  /** Null until an officer decides. */
-  archived: boolean | null
+  status: ProjectStatus
   hidden: boolean
   pinned: boolean
   /** Newest first. */
@@ -1807,6 +1837,7 @@ export type ApiSemesterPerson = {
   name: string
   title: string | null
   rank: ProjectMemberRank
+  teamName: string | null
   /** Whether the public roster may name them. */
   listed: boolean
 }
@@ -1818,12 +1849,16 @@ export type ApiProjectSemester = ApiProjectTerm & {
   results: string | null
   /** Where it came from, when a merge brought it in. */
   source: { id: string; title: string; slug: string } | null
-  /** Filed with the project rather than added by an officer, so it can't be removed. */
-  recorded: boolean
+  /** Typed in by somebody, so it can be removed. One the project really ran can't. */
+  added: boolean
+  /** Still running, so its people are whoever is on the project. */
+  current: boolean
+  /** Whether SPLIT OUT belongs on it: the latest semester of a row a merge brought in. */
+  splits: boolean
   people: ApiSemesterPerson[]
 }
 
-/** `GET /api/officer/organize/:id`, and what every write to a semester answers with. */
+/** `GET /api/projects/:id/history`, and what every write to a semester answers with. */
 export type ApiProjectHistory = {
   id: string
   title: string

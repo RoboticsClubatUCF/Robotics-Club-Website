@@ -2,22 +2,21 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import type {
   ApiCardProject,
-  ApiListedProject,
   ApiProject,
-  Season,
 } from '../../lib/api/api'
 import { frameStyle } from '../../lib/media/imageFraming'
 import { imageSrc } from '../../lib/media/storedFiles'
 import { coverOf } from '../../lib/projects/projectCover'
 import {
   ARCHIVED_PROJECTS,
-  CURRENT_PROJECTS,
+  RUNNING_PROJECTS,
 } from '../../lib/projects/projectListing'
+import { rangeOf } from '../../lib/projects/semesters'
 import { useApi } from '../../lib/api/useApi'
 import { FormEyebrow, FormHeading } from '../shared/formChrome'
 
 const rowClass =
-  'border-rule grid grid-cols-[2.75rem_1fr] items-start gap-3.5 border-t py-6.5 pr-2 wide:grid-cols-[70px_1.1fr_2fr_140px] wide:gap-7 wide:pl-2'
+  'border-rule grid grid-cols-[2.75rem_1fr] items-start gap-3.5 border-t py-6.5 pr-2 wide:grid-cols-[70px_1.1fr_2fr_170px] wide:gap-7 wide:pl-2'
 
 /**
  * How wide a card's cover is allowed to get: 22rem, so 352 x 220 at the frame's 16:10.
@@ -60,26 +59,13 @@ const CARD_CLASS =
  */
 const PROSE = 'text-dim mt-3 text-sm leading-[1.6] text-pretty'
 
-const SEASON_LABEL: Record<Season, string> = {
-  SPRING: 'Spring',
-  SUMMER: 'Summer',
-  FALL: 'Fall',
-}
-
-const termLabel = (project: Pick<ApiProject, 'termYear' | 'termSeason'>) =>
-  `${SEASON_LABEL[project.termSeason]} ${String(project.termYear)}`
-
 /**
- * The projects list — this semester in full, everything before it behind a button.
+ * The projects list: what's running in full, and what's over behind a button.
  *
- * The page shows one term at a time. A project belongs to a term, and a build that runs for
- * three years is three rows with one name; listed flat they read as three projects, and the
- * club's back catalogue buried the thing somebody came here to find.
- *
- * The two lists deliberately don't look alike. This term's projects are cards with a cover,
+ * The two lists deliberately don't look alike. Running projects are cards with a cover,
  * because a prospective member is here to see robots. The archive stays the original
- * rules-and-columns rows — you can read down the term column and the competition column
- * separately, which is what an archive is for, and forty pictures isn't a list anybody scrolls.
+ * rules-and-columns rows — you can read down the years and the competitions separately, which is
+ * what an archive is for, and forty pictures isn't a list anybody scrolls.
  *
  * The archive isn't fetched until it's asked for: its component mounts on the press and `useApi`
  * runs then, so the common visit costs one request.
@@ -88,13 +74,8 @@ const termLabel = (project: Pick<ApiProject, 'termYear' | 'termSeason'>) =>
  * carries its whole content, header included, which is why the header is an `h1`.
  */
 export function ProjectsSection() {
-  const current = useApi<ApiCardProject[]>(CURRENT_PROJECTS)
+  const running = useApi<ApiCardProject[]>(RUNNING_PROJECTS)
   const [archiveOpen, setArchiveOpen] = useState(false)
-
-  // Every row in a `term=current` answer carries the same term, so the heading reads it off the
-  // first rather than asking the server again. With no rows there's no term to name, which is
-  // why the empty state says "this semester" in words.
-  const term = current.status === 'ready' ? current.data[0] : undefined
 
   return (
     <section id="projects" className="px-page scroll-mt-20 py-12 wide:py-18">
@@ -103,35 +84,22 @@ export function ProjectsSection() {
         <FormHeading>What we're building.</FormHeading>
       </div>
 
-      {/* Holds the line while loading, so the cards don't move down when the term arrives. */}
-      {(term || current.status === 'loading') && (
-        <p
-          aria-hidden={term ? undefined : true}
-          className={`text-primary mb-5 font-mono text-[11px] font-medium tracking-[0.16em] uppercase ${
-            term ? '' : 'invisible'
-          }`}
-        >
-          {term ? termLabel(term) : '\u00a0'}
-        </p>
-      )}
+      {running.status === 'loading' && <CurrentSkeleton />}
 
-      {current.status === 'loading' && <CurrentSkeleton />}
-
-      {current.status === 'error' && (
+      {running.status === 'error' && (
         <p className="border-rule text-faint border-t py-6.5 text-sm">
           Couldn't load the projects just now. Please try again later.
         </p>
       )}
 
-      {current.status === 'ready' &&
-        (current.data.length === 0 ? (
+      {running.status === 'ready' &&
+        (running.data.length === 0 ? (
           <p className="border-rule text-faint border-t py-6.5 text-sm">
-            Nothing is running this semester yet. The club's earlier builds are
-            below.
+            Nothing is running right now. The club's earlier builds are below.
           </p>
         ) : (
           <div className="wide:grid wide:grid-cols-2 wide:gap-x-8">
-            {current.data.map((project, index) => (
+            {running.data.map((project, index) => (
               <ProjectCard
                 key={project.slug}
                 project={project}
@@ -146,30 +114,25 @@ export function ProjectsSection() {
         ))}
 
       <div className="mt-10">
-        {archiveOpen ? (
-          <>
-            <div className="mb-5 flex flex-wrap items-baseline justify-between gap-3">
-              <p className="text-faint font-mono text-[13px] font-bold tracking-[0.2em]">
-                / EARLIER SEMESTERS
-              </p>
-              <ArchiveButton
-                onClick={() => {
-                  setArchiveOpen(false)
-                }}
-              >
-                HIDE PAST PROJECTS
-              </ArchiveButton>
-            </div>
-            <Archive />
-          </>
-        ) : (
+        {/* One button in both states, so pressing it doesn't take the focus away with it. */}
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          {archiveOpen && (
+            <p className="text-faint font-mono text-[13px] font-bold tracking-[0.2em]">
+              / PAST PROJECTS
+            </p>
+          )}
           <ArchiveButton
+            key="toggle"
+            open={archiveOpen}
             onClick={() => {
-              setArchiveOpen(true)
+              setArchiveOpen(!archiveOpen)
             }}
-          >
-            SHOW PAST PROJECTS
-          </ArchiveButton>
+          />
+        </div>
+        {archiveOpen && (
+          <div className="mt-5">
+            <Archive />
+          </div>
         )}
       </div>
     </section>
@@ -177,7 +140,7 @@ export function ProjectsSection() {
 }
 
 /**
- * One of this semester's projects: its cover beside the line its lead wrote.
+ * One running project: its cover beside the line its lead wrote.
  *
  * One still, not a slideshow. The card carried a compact `ProjectGallery` for a while, which
  * meant six sets of arrows down a page whose job is to get somebody into a project — and it made
@@ -255,14 +218,9 @@ function ProjectCard({
           >
             VIEW PROJECT →
           </Link>
-          {/* The lead's own free-text label — "Season-long", "June 2026". The
-              term is printed once above the list; this is the thing it doesn't
-              say. */}
-          {project.season && (
-            <p className="text-faint font-mono text-[11px] font-medium">
-              {project.season}
-            </p>
-          )}
+          <p className="text-faint font-mono text-[11px] font-medium">
+            {rangeOf(project.semesters)}
+          </p>
         </div>
       </div>
     </article>
@@ -270,13 +228,13 @@ function ProjectCard({
 }
 
 /**
- * Everything that is not this semester.
+ * Everything that's over.
  *
  * A component rather than a branch, so mounting it is what makes the request —
  * the page below the button costs nothing until somebody presses it.
  */
 function Archive() {
-  const past = useApi<ApiListedProject[]>(ARCHIVED_PROJECTS)
+  const past = useApi<ApiProject[]>(ARCHIVED_PROJECTS)
 
   if (past.status === 'loading') return <ProjectRowsSkeleton />
 
@@ -291,8 +249,7 @@ function Archive() {
   if (past.data.length === 0) {
     return (
       <p className="border-rule text-faint border-t py-6.5 text-sm">
-        Nothing here yet — every project the club has listed is running this
-        semester.
+        Nothing here yet. Every project the club has listed is still running.
       </p>
     )
   }
@@ -329,11 +286,8 @@ function Archive() {
           <p className="col-start-2 line-clamp-3 pt-0.5 text-sm leading-[1.6] text-pretty text-dim wide:col-start-auto">
             {project.summary}
           </p>
-          {/* The term rather than the free-text `season` this column used to print. The same
-              build run three years running is three rows with one title, and the term is the only
-              thing that tells them apart. */}
           <p className="text-faint col-start-2 pt-1.5 font-mono text-[11px] font-medium wide:col-start-auto wide:text-right">
-            {termLabel(project)}
+            {rangeOf(project.semesters)}
           </p>
         </Link>
       ))}
@@ -344,14 +298,15 @@ function Archive() {
 }
 
 /** The one control on the page, drawn the same way in both of its states. */
-function ArchiveButton({ children, onClick }: { children: string; onClick: () => void }) {
+function ArchiveButton({ open, onClick }: { open: boolean; onClick: () => void }) {
   return (
     <button
       type="button"
+      aria-expanded={open}
       onClick={onClick}
       className="border-rule text-faint hover:text-primary hover:border-primary cursor-pointer border px-4 py-2 font-mono text-[10px] font-medium tracking-[0.14em] transition-colors duration-200"
     >
-      {children}
+      {open ? 'HIDE PAST PROJECTS' : 'SHOW PAST PROJECTS'}
     </button>
   )
 }

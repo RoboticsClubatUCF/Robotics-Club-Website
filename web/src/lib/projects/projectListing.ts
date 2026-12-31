@@ -3,63 +3,34 @@ import { getJson } from '../api/api'
 /**
  * The two reads behind `/projects`, and the one thing an editor has to do to them.
  *
- * They live here rather than in `ProjectsSection` because a second page cares about the exact
- * strings: the public content routes answer `Cache-Control: public, max-age=60, s-maxage=300,
- * stale-while-revalidate=600`, which is right for the ninety-nine visitors in a hundred who are
- * only reading. It's wrong for the hundredth, who has just changed the thing — inside the minute
- * `/projects` is answered from the browser's own cache with the copy from before the save, and
- * after it `stale-while-revalidate` serves the stale entry once more while it refetches in the
- * background.
- *
- * Which is exactly the complaint — "it takes a couple of goes before the new picture shows up" —
- * and it's the cache working as designed rather than a save that failed. Both fixes at the other
- * end are worse: a shorter window makes the whole public site pay for one page's editor, and a
- * cache-busting query parameter defeats caching for good rather than for one request.
- *
- * So the editor tells the cache instead. See `refreshProjectListing`.
+ * They live here because a second page cares about the exact strings. The public content routes
+ * are cached for a minute and served stale for ten while they refetch, which is right for
+ * everybody except whoever has just changed the thing. So the editor tells the cache instead of
+ * the whole site paying for a shorter one: see `refreshProjectListing`.
  */
 
-/**
- * How many rows the list asks for. There are 53 projects and the count only goes
- * up, so this is "all of them" with room — paging a list this size would be more
- * machinery than the page has content, and the day it isn't, this is the one
- * place to notice.
- */
+/** "All of them", with room: the club has about two dozen projects. */
 const LIMIT = 100
 
 /**
- * This semester's builds, with the one picture each of them shows. `term=current` is computed on
- * the server — the browser has no way of knowing which term it is, and a page that guessed would go
- * quietly empty every August.
- *
- * `cover=true` rather than `images=true`: a card is a still, not a slideshow, and twelve times the
- * payload for eleven pictures nothing draws is what the flag exists to avoid. And no
- * `description=true` — the list prints `summary` and only `summary`.
+ * What's running, with the one picture each card shows. `cover=true` rather than `images=true`: a
+ * card is a still, not a slideshow. And no `description=true`, since the list prints `summary`.
  */
-export const CURRENT_PROJECTS = `/projects?term=current&cover=true&limit=${LIMIT}`
+export const RUNNING_PROJECTS = `/projects?status=IN_PROGRESS&cover=true&limit=${LIMIT}`
 
-/** Everything that is not this semester, newest term first. No pictures and no
-    write-up: forty galleries is not a list anybody scrolls, and the archive's
-    third column has always been one blurb wide. */
-export const ARCHIVED_PROJECTS = `/projects?term=other&limit=${LIMIT}`
+/** What's over, by the last semester each one ran. No pictures: it's a list to read down. */
+export const ARCHIVED_PROJECTS = `/projects?status=ARCHIVED&limit=${LIMIT}`
 
 /**
- * Re-reads both listings past the browser's cache, and leaves the answers *in* it.
+ * Re-reads both listings past the browser's cache, and leaves the answers in it.
  *
- * Called after a successful save in the project editor: the person who just changed a cover is the
- * one person for whom the cached copy is wrong, and they're about to go and look at it.
- *
- * `reload` rather than `no-store`, and the difference is the point. Both skip the cache on the way
- * out; only `reload` writes what comes back into it. With `no-store` the stale entry survives the
- * refetch, so this would cost two requests and change nothing about the page the lead visits next.
- * `getJson`'s `fresh` flag is the same mechanism the project page uses on the way out of edit mode.
- *
- * Nothing is done with the answers and nothing is thrown. A failed warm-up leaves the cache exactly
- * as it would have been, which is where this started.
+ * Called after a save in the project editor. `reload` rather than `no-store`: both skip the cache
+ * on the way out, and only `reload` writes what comes back into it. Nothing is done with the
+ * answers and nothing is thrown, since a failed warm-up leaves the cache as it was.
  */
 export async function refreshProjectListing(): Promise<void> {
   await Promise.allSettled([
-    getJson(CURRENT_PROJECTS, undefined, true),
+    getJson(RUNNING_PROJECTS, undefined, true),
     getJson(ARCHIVED_PROJECTS, undefined, true),
   ])
 }

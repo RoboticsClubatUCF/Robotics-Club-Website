@@ -179,6 +179,7 @@ function App() {
               <Route path="projects/:slug/manage/events" element={<ProjectManagePage part="events" />} />
               <Route path="projects/:slug/manage/meetings" element={<ProjectManagePage part="meetings" />} />
               <Route path="projects/:slug/manage/calendars" element={<ProjectManagePage part="calendars" />} />
+              <Route path="projects/:slug/manage/history" element={<ProjectManagePage part="history" />} />
               <Route path="projects/:slug/manage/settings" element={<ProjectManagePage part="settings" />} />
               <Route path="officer" element={<Navigate to="/dashboard/officer/board" replace />} />
               <Route path="officer/board" element={<OfficerRolesPage part="board" />} />
@@ -218,7 +219,9 @@ function App() {
               <Route path="officer/sponsors/contributions" element={<OfficerSponsorsPage part="contributions" />} />
               <Route path="officer/projects" element={<OfficerProjectsPage part="all" />} />
               <Route path="officer/projects/new" element={<OfficerProjectsPage part="new" />} />
-              <Route path="officer/projects/again" element={<OfficerProjectsPage part="again" />} />
+              {/* Where a build used to be copied into the next semester. Projects carry on by
+                  themselves now, and what an officer wants from a bookmark here is ORGANIZE. */}
+              <Route path="officer/projects/again" element={<Navigate to="/dashboard/officer/projects/organize" replace />} />
               <Route path="officer/projects/organize" element={<OfficerProjectsPage part="organize" />} />
               <Route path="officer/print" element={<OfficerPrintQueuePage />} />
               {/* Under the queue, like the survey's questions under the survey: the same

@@ -13,7 +13,8 @@ import {
 import { LOCK_COPY, coverGap, surveyPrompt } from '../../lib/dues/dues'
 import type { ApiProject } from '../../lib/api/api'
 import { duesLocked } from '../../lib/dues/dues'
-import { meetingLine, meetingNote } from '../../lib/events/meetings'
+import { meetingNote, meetsLine } from '../../lib/events/meetings'
+import { RejoinPanel } from '../../components/dashboard/RejoinPanel'
 import { useApi } from '../../lib/api/useApi'
 
 /**
@@ -29,7 +30,7 @@ import { useApi } from '../../lib/api/useApi'
  */
 
 export function DashboardPage() {
-  const { user, projects, membership } = useOutletContext<DashboardContext>()
+  const { user, projects, membership, reloadProjects } = useOutletContext<DashboardContext>()
   // The survey locks nothing, so it isn't one of `accessLock`'s reasons and is read
   // straight off the membership. Two facts rather than one, because the panel below has
   // three states: answered, still being asked for, and unanswered by somebody who said
@@ -47,6 +48,10 @@ export function DashboardPage() {
           same word read as one label printed twice. */}
       <FormEyebrow>/ OVERVIEW</FormEyebrow>
       <FormHeading>Hello, {firstName}.</FormHeading>
+
+      {/* Above both columns: it has a date on it, and on a phone the column it would sit in starts
+          three panels down. */}
+      <RejoinPanel reloadProjects={reloadProjects} />
 
       {/* Two columns that each stack, not a grid of rows. A grid row is as tall as its
           tallest cell, so a long OPEN PROJECTS stretched MY PROJECTS into an empty box
@@ -148,16 +153,15 @@ function Membership({ state }: { state: DashboardContext['membership'] }) {
 }
 
 /**
- * The projects I'm on this term: name, standing, and when they meet.
+ * The running projects I'm on: name, standing, and when they meet.
  *
- * Only the current ones, because the point of the panel is what somebody is working on —
- * a member three years in would otherwise scroll past a history to find this Thursday's
- * meeting. The rest are one link away.
+ * Only those, because the point of the panel is what somebody is working on — a member three
+ * years in would otherwise scroll past a history to find this Thursday's meeting. The rest is
+ * one link away.
  */
 function MyProjects({ projects }: { projects: DashboardContext['projects'] }) {
   const mine = projects.status === 'ready' ? projects.data : []
-  const thisTerm = mine.filter(({ current }) => current)
-  const before = mine.length - thisTerm.length
+  const running = mine.filter(({ current }) => current)
 
   return (
     <FormPanel>
@@ -179,20 +183,15 @@ function MyProjects({ projects }: { projects: DashboardContext['projects'] }) {
       )}
 
       {projects.status === 'ready' &&
-        (thisTerm.length === 0 ? (
+        (running.length === 0 ? (
           <p className="text-dim text-sm leading-[1.7] text-pretty">
-            {/* Two different situations and two different sentences. Somebody who has
-                never joined needs to be told where to; somebody between terms needs to
-                know the list is right rather than broken. */}
-            {before === 0
-              ? "You're not on a project yet. Join one from OPEN PROJECTS below."
-              : "You're not on a project this semester. Projects run a term at a time."}
+            You&rsquo;re not on a project right now. Join one from OPEN PROJECTS below.
           </p>
         ) : (
           <ul className="space-y-4">
-            {thisTerm.map(({ project, rank, title, team }) => {
-              const meets = meetingLine(project)
-              const note = meetingNote(project)
+            {running.map(({ project, rank, title, team }) => {
+              const meets = meetsLine(project)
+              const note = project.meetingsCarried ? null : meetingNote(project)
               const standing = [
                 rank === 'PROJECT_LEAD'
                   ? 'Project lead'
@@ -236,14 +235,13 @@ function MyProjects({ projects }: { projects: DashboardContext['projects'] }) {
           </ul>
         ))}
 
-      {/* Only when there's something behind it, and outside the branch above so it shows
-          whether or not this term is empty. */}
-      {projects.status === 'ready' && before > 0 && (
+      {/* Outside the branch above, so it shows for somebody a new semester took off everything. */}
+      {projects.status === 'ready' && (
         <Link
           to="/dashboard/projects/past"
           className="text-faint hover:text-primary mt-5 inline-block font-mono text-[10px] font-medium tracking-[0.14em] transition-colors duration-200"
         >
-          PAST PROJECTS ({before})
+          PAST PROJECTS
         </Link>
       )}
     </FormPanel>
@@ -279,13 +277,8 @@ const OPEN_PROJECTS_SHOWN = 5
  * project's own page, behind the dues check.
  */
 function OpenProjects() {
-  // This term's only. Offering somebody a place on last spring's build is an invitation
-  // to join a project that finished, and the server computes which term that is — the
-  // browser has no way to know and no business guessing.
-  const state = useApi<ApiProject[]>(
-    '/projects?status=IN_PROGRESS&term=current&limit=100',
-  )
-  // The first few, and the rest behind a press. A term can run fourteen projects, and the
+  const state = useApi<ApiProject[]>('/projects?status=IN_PROGRESS&limit=100')
+  // The first few, and the rest behind a press. The club can run fourteen projects, and the
   // whole list pushed the calendar a screen and a half down the page.
   const [all, setAll] = useState(false)
   const listId = useId()

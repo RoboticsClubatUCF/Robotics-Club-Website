@@ -6,6 +6,7 @@ import {
   PrintCreditStatus,
   PrintRequestStatus,
   ProjectMemberRank,
+  ProjectStatus,
   Season,
   SurveyQuestionKind,
 } from '../generated/prisma/enums.js'
@@ -221,6 +222,27 @@ export function retention(windows: Window[], cov: Coverage) {
 }
 
 /**
+ * Everybody on a project in each semester, one entry a seat. A project's own semester is its live
+ * roster, and every other one is what the reset or an officer filed.
+ */
+async function rosters(sinceYear: number) {
+  const [live, filed] = await Promise.all([
+    prisma.projectMember.findMany({
+      where: { project: { termYear: { gte: sinceYear } } },
+      select: { userId: true, project: { select: { termYear: true, termSeason: true } } },
+    }),
+    prisma.projectSemesterPerson.findMany({
+      where: { semester: { termYear: { gte: sinceYear } } },
+      select: { userId: true, semester: { select: { termYear: true, termSeason: true } } },
+    }),
+  ])
+  return [
+    ...live.map(({ userId, project }) => ({ userId, ...project })),
+    ...filed.map(({ userId, semester }) => ({ userId, ...semester })),
+  ]
+}
+
+/**
  * Who used the club each semester. Printing (by submission), borrowing (by checkout) and being on
  * one of the semester's projects are known throughout. Signing in is known only from the first
  * `TermVisit`, so before then it, the union and the idle count are null.
@@ -242,10 +264,7 @@ async function active(windows: Window[], cov: Coverage) {
       where: { checkedOutAt: { gte: since } },
       select: { userId: true, checkedOutAt: true },
     }),
-    prisma.projectMember.findMany({
-      where: { project: { termYear: { gte: firstYear } } },
-      select: { userId: true, project: { select: { termYear: true, termSeason: true } } },
-    }),
+    rosters(firstYear),
   ])
   const visitsSince = first?.firstAt ?? null
   const sameTerm = (w: Window, t: { termYear: number; termSeason: Season }) =>
@@ -262,7 +281,9 @@ async function active(windows: Window[], cov: Coverage) {
     const of = (ids: string[]) => new Set(ids.filter((id) => memberSet.has(id)))
     const printed = of(prints.filter((p) => bucket([w], p.submittedAt) === 0).map((p) => p.userId))
     const borrowed = of(loans.filter((l) => bucket([w], l.checkedOutAt) === 0).map((l) => l.userId))
-    const onProject = of(seats.filter((s) => sameTerm(w, s.project)).map((s) => s.userId))
+    const onProject = of(
+      seats.flatMap((s) => (s.userId !== null && sameTerm(w, s) ? [s.userId] : [])),
+    )
     const known = visitsSince !== null && visitsSince <= w.from
     const signedIn = known ? of(visits.filter((v) => sameTerm(w, v)).map((v) => v.userId)) : null
     const all = signedIn ? new Set([...signedIn, ...printed, ...borrowed, ...onProject]) : null
@@ -633,11 +654,12 @@ async function equipment(windows: Window[], now: Date) {
 
 async function activity(windows: Window[], now: Date) {
   const since = windows[0]!.from
-  const [projects, events, messages, health] = await Promise.all([
-    prisma.project.findMany({
+  const [projects, seats, events, messages, health] = await Promise.all([
+    prisma.projectSemester.findMany({
       where: { termYear: { gte: windows[0]!.year } },
-      select: { termYear: true, termSeason: true, _count: { select: { members: true } } },
+      select: { termYear: true, termSeason: true },
     }),
+    rosters(windows[0]!.year),
     prisma.event.findMany({
       where: { published: true, startsAt: { gte: since } },
       select: { startsAt: true, projectId: true },
@@ -650,11 +672,12 @@ async function activity(windows: Window[], now: Date) {
   ])
 
   const terms = windows.map((w) => {
-    const these = projects.filter((p) => p.termYear === w.year && p.termSeason === w.season)
+    const inTerm = (t: { termYear: number; termSeason: Season }) =>
+      t.termYear === w.year && t.termSeason === w.season
     const held = events.filter((e) => bucket([w], e.startsAt) === 0)
     return {
-      projects: these.length,
-      projectSeats: these.reduce((sum, p) => sum + p._count.members, 0),
+      projects: projects.filter(inTerm).length,
+      projectSeats: seats.filter(inTerm).length,
       clubEvents: held.filter((e) => e.projectId === null).length,
       projectEvents: held.filter((e) => e.projectId !== null).length,
       contactMessages: messages.filter((m) => bucket([w], m.createdAt) === 0).length,
@@ -665,18 +688,18 @@ async function activity(windows: Window[], now: Date) {
 }
 
 /**
- * This semester's projects, each with what shows it is alive: who is on it, the meetings its
+ * The running projects, each with what shows it is alive: who is on it, the meetings its
  * schedule has held (cancelled ones left out), its published events and its print requests, all
  * from the semester's start to now. The page flags the ones missing a lead, members or both
  * meetings and events.
  */
 async function projectHealth(w: Window, now: Date) {
   const projects = await prisma.project.findMany({
-    where: { termYear: w.year, termSeason: w.season },
+    // Not by the semester they're on: between two of them that's still the last one.
+    where: { status: ProjectStatus.IN_PROGRESS, mergedIntoId: null },
     orderBy: { title: 'asc' },
     select: {
       ...meetingProjectSelect,
-      status: true,
       members: { select: { rank: true } },
       _count: {
         select: {
@@ -696,7 +719,6 @@ async function projectHealth(w: Window, now: Date) {
     id: p.id,
     slug: p.slug,
     title: p.title,
-    status: p.status,
     leads: p.members.filter((m) => m.rank === ProjectMemberRank.PROJECT_LEAD).length,
     members: p.members.length,
     meetings: held.get(p.id) ?? 0,

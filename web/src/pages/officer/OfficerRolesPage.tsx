@@ -31,11 +31,11 @@ import type {
   ApiBoardSeat,
   ApiOfficerDesk,
   ApiOfficerMember,
-  ApiProject,
+  ApiOrganizedProject,
+  ApiOrganizer,
   ApiProjectTeamView,
   OfficerPosition,
   DuesPlan,
-  Season,
   UserRole,
 } from '../../lib/api/api'
 import { explainApiError } from '../../lib/api/apiErrors'
@@ -43,6 +43,7 @@ import { seatLabel } from '../../lib/officerTerms'
 import { grantsDesks } from '../../lib/board/handover'
 import { duesLocked, formatDate } from '../../lib/dues/dues'
 import { useApi } from '../../lib/api/useApi'
+import { rangeOf } from '../../lib/projects/semesters'
 import { SubNav } from '../../components/dashboard/SubNav'
 import { SubPage } from '../../components/dashboard/SubPage'
 import { OFFICER_PAGES } from '../../lib/dashboard/subPages'
@@ -663,7 +664,7 @@ function SetTitle() {
  */
 function AppointLead() {
   const id = useId()
-  const projects = useApi<ApiProject[]>('/projects?limit=100')
+  const projects = useApi<ApiOrganizer>('/officer/organize')
   const [member, setMember] = useState<ApiOfficerMember | null>(null)
   const [projectId, setProjectId] = useState('')
   const [busy, setBusy] = useState(false)
@@ -755,7 +756,7 @@ function AppointLead() {
  */
 function AppointTeamLead() {
   const id = useId()
-  const projects = useApi<ApiProject[]>('/projects?limit=100')
+  const projects = useApi<ApiOrganizer>('/officer/organize')
   const [projectId, setProjectId] = useState('')
   const [teamId, setTeamId] = useState('')
   const [userId, setUserId] = useState('')
@@ -943,10 +944,8 @@ function AppointTeamLead() {
 /**
  * The project picker, shared by both appointment panels.
  *
- * Every project, not just this term's: appointing a lead for next semester's build
- * before the term starts is ordinary, and so is fixing last term's roster. That's also
- * why it can't be a drop-down — the list is every term the club has run, and the term
- * beside the title is the only thing telling this year's rover from the last three.
+ * Every project, hidden and archived ones too: an officer may be putting an old roster right.
+ * That's also why it isn't a drop-down, with the club's whole history in it.
  */
 function ProjectPicker({
   id,
@@ -956,7 +955,7 @@ function ProjectPicker({
   onChange,
 }: {
   id: string
-  projects: ReturnType<typeof useApi<ApiProject[]>>
+  projects: ReturnType<typeof useApi<ApiOrganizer>>
   value: string
   disabled: boolean
   onChange: (id: string) => void
@@ -966,7 +965,7 @@ function ProjectPicker({
       id={id}
       label="PROJECT"
       placeholder="Title, season or year"
-      options={projects.status === 'ready' ? projectOptions(projects.data) : []}
+      options={projects.status === 'ready' ? projectOptions(projects.data.projects) : []}
       value={value}
       disabled={disabled}
       hint={
@@ -974,7 +973,7 @@ function ProjectPicker({
           ? 'Loading…'
           : projects.status === 'error'
             ? "Couldn't load the list"
-            : projects.data.length === 0
+            : projects.data.projects.length === 0
               ? 'No projects yet.'
               : null
       }
@@ -983,39 +982,22 @@ function ProjectPicker({
   )
 }
 
-/**
- * Newest term first, then by title.
- *
- * Ordered here rather than taken as `/projects` sends it: that route orders for the
- * landing page — featured first, then a `startedAt` no route writes — which scatters the
- * current term's builds through the list. An officer appointing a lead is almost always
- * doing it for the term that's running.
- */
-const projectOptions = (projects: ApiProject[]): PickerOption[] =>
+/** Running first, since that's nearly always who a lead is for, then by title. */
+const projectOptions = (projects: ApiOrganizedProject[]): PickerOption[] =>
   [...projects]
     .sort(
       (a, b) =>
-        b.termYear - a.termYear ||
-        SEASON_ORDER[b.termSeason] - SEASON_ORDER[a.termSeason] ||
+        Number(a.status === 'ARCHIVED') - Number(b.status === 'ARCHIVED') ||
         a.title.localeCompare(b.title),
     )
     .map((project) => ({
       id: project.id,
       label: project.title,
-      note: seasonOf(project),
+      note:
+        project.status === 'ARCHIVED'
+          ? `Archived · ${rangeOf(project.semesters)}`
+          : rangeOf(project.semesters),
     }))
-
-const SEASON_LABEL: Record<Season, string> = {
-  SPRING: 'Spring',
-  SUMMER: 'Summer',
-  FALL: 'Fall',
-}
-
-/** Calendar order, matching the enum's declaration order on the server. */
-const SEASON_ORDER: Record<Season, number> = { SPRING: 0, SUMMER: 1, FALL: 2 }
-
-const seasonOf = (project: ApiProject) =>
-  `${SEASON_LABEL[project.termSeason]} ${project.termYear}`
 
 /**
  * Who sits in which chair on the officer board, one change at a time. HANDOVER does the

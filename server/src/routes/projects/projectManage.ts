@@ -55,7 +55,8 @@ import {
   leadTitleLapses,
   projectTitleProblem,
 } from '../../membership/titles.js'
-import { semesterFor, TERM_PAIRED, termFields, termsAgree } from '../../projects/projectTerm.js'
+import { documentSelect, wireDocument } from '../../projects/projectDocuments.js'
+import { returningSeat } from '../../projects/semesters.js'
 import { rateLimit } from '../../core/rateLimit.js'
 import {
   type AuthEnv,
@@ -114,8 +115,9 @@ const writes = rateLimit('manage', 60)
 
 const noSuchProject = () => new HTTPException(404, { message: 'No such project' })
 
+/** A project, and not an earlier semester of one: a merged row is read, never written to. */
 async function getProject(id: string) {
-  const project = await prisma.project.findUnique({ where: { id } })
+  const project = await prisma.project.findFirst({ where: { id, mergedIntoId: null } })
   if (!project) throw noSuchProject()
   return project
 }
@@ -132,6 +134,15 @@ projectManage.post('/projects/:id/join', originGuard, requireAuth, joins, async 
   const user = c.get('user')
   const project = await getProject(c.req.param('id'))
 
+  // The page is a 404 to somebody who isn't on it, so joining is too, unless a new semester is
+  // what took them off it.
+  if (project.hidden) {
+    const waiting = await prisma.projectRejoin.count({
+      where: { projectId: project.id, userId: user.id },
+    })
+    if (waiting === 0) throw noSuchProject()
+  }
+
   if (project.status !== ProjectStatus.IN_PROGRESS) {
     throw new HTTPException(409, {
       message: 'This project is not taking new members.',
@@ -144,10 +155,16 @@ projectManage.post('/projects/:id/join', originGuard, requireAuth, joins, async 
     })
   }
 
-  const membership = await prisma.projectMember.create({
-    data: { projectId: project.id, userId: user.id },
-    select: { projectId: true, rank: true, publiclyListed: true },
-  })
+  // Somebody coming back gets their team, title and public listing back with them, or a lead
+  // would be approving the same forty names every semester.
+  const returning = await returningSeat(user.id, project.id)
+  const [membership] = await prisma.$transaction([
+    prisma.projectMember.create({
+      data: { projectId: project.id, userId: user.id, ...returning },
+      select: { projectId: true, rank: true, publiclyListed: true },
+    }),
+    prisma.projectRejoin.deleteMany({ where: { projectId: project.id, userId: user.id } }),
+  ])
 
   pushRoles(user.id, `joined ${project.title}`)
 
@@ -169,6 +186,23 @@ projectManage.post('/projects/:id/join', originGuard, requireAuth, joins, async 
  * administer a leaderless project. Best-effort, because a member's departure must
  * not depend on Discord being up.
  */
+/** Not coming back this semester. The crew's Discord role goes now rather than in two weeks. */
+projectManage.delete(
+  '/projects/:id/rejoin',
+  originGuard,
+  requireAuth,
+  writes,
+  async (c) => {
+    const user = c.get('user')
+    const { count } = await prisma.projectRejoin.deleteMany({
+      where: { projectId: c.req.param('id'), userId: user.id },
+    })
+    if (count > 0) pushRoles(user.id, 'not rejoining a project')
+
+    return c.json({ declined: true })
+  },
+)
+
 projectManage.delete(
   '/projects/:id/members/me',
   originGuard,
@@ -178,18 +212,23 @@ projectManage.delete(
     const user = c.get('user')
     const projectId = c.req.param('id')
 
-    const membership = await membershipOf(user.id, projectId)
+    const membership = await prisma.projectMember.findFirst({
+      where: { projectId, userId: user.id, project: { mergedIntoId: null } },
+      select: { rank: true },
+    })
     if (!membership) {
       throw new HTTPException(404, { message: 'You are not on this project.' })
     }
 
-    await prisma.projectMember.delete({
-      where: { projectId_userId: { projectId, userId: user.id } },
-    })
+    await prisma.$transaction([
+      prisma.projectMember.delete({
+        where: { projectId_userId: { projectId, userId: user.id } },
+      }),
+      // They were on an older semester too, and the grace is for people who haven't answered.
+      prisma.projectRejoin.deleteMany({ where: { projectId, userId: user.id } }),
+    ])
 
-    // The union rule earns its keep: somebody leaving one semester's row of a build
-    // that runs on keeps the crew role through the other row, and a lead of two
-    // projects who walks out of one stays a lead in Discord.
+    // Recomputed whole, so a lead of two projects who walks out of one stays a lead in Discord.
     pushRoles(user.id, 'left a project')
 
     if (membership.rank === ProjectMemberRank.PROJECT_LEAD) {
@@ -270,7 +309,6 @@ projectManage.get('/projects/:id/team', requireAuth, async (c) => {
     slug,
     title,
     summary,
-    season,
     termYear,
     termSeason,
     competition,
@@ -283,7 +321,7 @@ projectManage.get('/projects/:id/team', requireAuth, async (c) => {
     galleryHeading,
     resourcesHeading,
     teamHeading,
-    featured,
+    hidden,
     startedAt,
     completedAt,
     meetingRepeat,
@@ -298,6 +336,7 @@ projectManage.get('/projects/:id/team', requireAuth, async (c) => {
     meetingLocation,
     meetingDescription,
     meetingsPublic,
+    meetingsCarried,
     discordRoleId,
   } = project
 
@@ -307,7 +346,6 @@ projectManage.get('/projects/:id/team', requireAuth, async (c) => {
       slug,
       title,
       summary,
-      season,
       termYear,
       termSeason,
       competition,
@@ -320,7 +358,7 @@ projectManage.get('/projects/:id/team', requireAuth, async (c) => {
       galleryHeading,
       resourcesHeading,
       teamHeading,
-      featured,
+      hidden,
       startedAt,
       completedAt,
       meetingRepeat,
@@ -336,6 +374,7 @@ projectManage.get('/projects/:id/team', requireAuth, async (c) => {
       meetingLocation,
       meetingDescription,
       meetingsPublic,
+      meetingsCarried,
       discordRoleId,
     },
     teams,
@@ -347,16 +386,14 @@ projectManage.get('/projects/:id/team', requireAuth, async (c) => {
 
 /**
  * Everything a lead may change. The slug is deliberately absent — it's the public
- * URL, and renaming those is officer-grade breakage. `featured` too: the landing
- * page's shortlist is curation, not self-promotion.
+ * URL, and moving one is officers' business on ORGANIZE, with hiding and pinning.
  */
-const editProject = z
-  .object({
+const editProject = z.object({
     title: z.string().trim().min(1).max(160).optional(),
     summary: z.string().trim().max(500).nullable().optional(),
     description: z.string().trim().max(20_000).nullable().optional(),
-    season: z.string().trim().max(40).nullable().optional(),
     competition: z.string().trim().max(160).nullable().optional(),
+    /** A lead may archive. Bringing a project back is officers', checked in the handler. */
     status: z.enum(ProjectStatus).optional(),
     coverUrl: webUrl().nullable().optional(),
     /**
@@ -399,21 +436,13 @@ const editProject = z
      */
     meetingsPublic: z.boolean().optional(),
     /**
-     * The term, editable by the lead and not just officers, unlike `slug` and
-     * `featured`. Rolling a build into the next semester only regroups the dashboards
-     * of the people already on it, and the person who knows the build is still
-     * running is the one running it. Duplicating instead is the officers' call.
-     */
-    ...termFields,
-    /**
-     * The crew's Discord role, editable by the lead for the reason the term is:
-     * they're the one who knows which channel the build lives in. Setting it hands
+     * The crew's Discord role, editable by the lead because they're the one who knows
+     * which channel the build lives in. Setting it hands
      * the role to everybody on the project within ten minutes, and clearing it takes
      * it off them — a real action, not a label.
      */
     ...discordRoleField,
   })
-  .refine(termsAgree, TERM_PAIRED)
 
 projectManage.patch(
   '/projects/:id',
@@ -435,8 +464,16 @@ projectManage.patch(
       })
     }
 
-    // Checked on the resulting row, whichever fields the body carried, and against the
-    // term the project will be in once this lands.
+    // Which builds the club runs is the board's call, and so is running one again.
+    if (
+      patch.status === ProjectStatus.IN_PROGRESS &&
+      project.status !== ProjectStatus.IN_PROGRESS &&
+      !isOfficer(user)
+    ) {
+      throw new HTTPException(403, { message: 'Only officers can bring a project back.' })
+    }
+
+    // Checked on the resulting row, whichever fields the body carried.
     const schedule = touchesSchedule(patch)
       ? mergeSchedule(
           {
@@ -451,10 +488,7 @@ projectManage.patch(
     if (schedule) {
       const problem =
         scheduleProblem(schedule) ??
-        (await scheduleTermProblem(schedule, {
-          termYear: patch.termYear ?? project.termYear,
-          termSeason: patch.termSeason ?? project.termSeason,
-        }))
+        (await scheduleTermProblem(schedule, project))
       if (problem) throw new HTTPException(400, { message: problem })
     }
 
@@ -467,11 +501,8 @@ projectManage.patch(
       where: { id: project.id },
       data: {
         ...fields,
-        ...(schedule ? scheduleUpdate(schedule) : {}),
-        // Rolled into another semester, the project has that one as well as the one it leaves.
-        ...(patch.termYear !== undefined && patch.termSeason !== undefined
-          ? { semesters: semesterFor(project.id, patch.termYear, patch.termSeason) }
-          : {}),
+        // Written for this semester, so it's no longer last semester's waiting on a yes.
+        ...(schedule ? { ...scheduleUpdate(schedule), meetingsCarried: false } : {}),
       },
       // `description` is added to the shape here and only here. It's left out of
       // `managedProjectSelect` because that feeds `/me/projects`, which every
@@ -498,13 +529,24 @@ projectManage.patch(
       patch.discordRoleId !== undefined &&
       patch.discordRoleId !== project.discordRoleId
     ) {
-      const roster = await prisma.projectMember.findMany({
+      // Whoever hasn't said they're back is still carrying the role until they do or don't.
+      await prisma.projectRejoin.updateMany({
         where: { projectId: project.id },
-        select: { userId: true },
+        data: { discordRoleId: patch.discordRoleId },
       })
+      const [roster, waiting] = await Promise.all([
+        prisma.projectMember.findMany({
+          where: { projectId: project.id },
+          select: { userId: true },
+        }),
+        prisma.projectRejoin.findMany({
+          where: { projectId: project.id },
+          select: { userId: true },
+        }),
+      ])
 
       pushRolesFor(
-        roster.map((member) => member.userId),
+        [...new Set([...roster, ...waiting].map((member) => member.userId))],
         `${project.title}'s Discord role changed`,
       )
     }
@@ -515,9 +557,29 @@ projectManage.patch(
 
 // ----------------------------------------------------------------- meetings
 
+/** The lead saying last semester's schedule still holds. Changing it says so too. */
+projectManage.post(
+  '/projects/:id/meetings/keep',
+  originGuard,
+  requireAuth,
+  writes,
+  async (c) => {
+    const project = await getProject(c.req.param('id'))
+    await requireProjectLead(c.get('user'), project.id)
+
+    return c.json(
+      await prisma.project.update({
+        where: { id: project.id },
+        data: { meetingsCarried: false },
+        select: managedProjectSelect,
+      }),
+    )
+  },
+)
+
 async function getMeetingProject(id: string) {
-  const project = await prisma.project.findUnique({
-    where: { id },
+  const project = await prisma.project.findFirst({
+    where: { id, mergedIntoId: null },
     select: meetingProjectSelect,
   })
   if (!project) throw noSuchProject()
@@ -1099,50 +1161,6 @@ const WRONG_DOCUMENT =
 
 const NOT_ON_THE_PROJECT = 'Credit somebody who is on this project, or credit yourself.'
 
-/**
- * The wire shape, and the one place it's decided — `routes/public/content.ts` serves
- * the same rows to the public page and imports both of these rather than writing the
- * select out again.
- *
- * The file is flattened on the way out. It's a real relation in the database, unlike
- * every image column here, but a reader of the API wants an id, a name and a size
- * rather than a nested object standing in for a table it'll never see.
- */
-export const documentSelect = {
-  id: true,
-  title: true,
-  description: true,
-  authors: {
-    orderBy: { position: 'asc' },
-    select: { id: true, name: true },
-  },
-  uploadedAt: true,
-  updatedAt: true,
-  file: { select: { id: true, originalName: true, byteSize: true } },
-} as const
-
-export const wireDocument = (row: {
-  id: string
-  title: string
-  description: string | null
-  authors: { id: string; name: string }[]
-  uploadedAt: Date
-  updatedAt: Date
-  file: { id: string; originalName: string; byteSize: number }
-}) => ({
-  id: row.id,
-  title: row.title,
-  description: row.description,
-  authors: row.authors,
-  // Kept as a display byline for existing readers of the public API.
-  authorName: row.authors.map((author) => author.name).join(', '),
-  uploadedAt: row.uploadedAt,
-  updatedAt: row.updatedAt,
-  fileId: row.file.id,
-  fileName: row.file.originalName,
-  fileSize: row.file.byteSize,
-})
-
 const documentAuthor = z.union([
   z.strictObject({ id: z.uuid() }),
   z.strictObject({ userId: z.uuid() }),
@@ -1506,16 +1524,29 @@ projectManage.delete(
 
 projectManage.delete('/projects/:id', originGuard, requireAuth, writes, async (c) => {
   const project = await getProject(c.req.param('id'))
-  await requireProjectLead(c.get('user'), project.id)
+  // Not the lead's any more: a project is years of rosters and results now, and the one running
+  // it this semester has ARCHIVE. Whoever may delete it is told it takes every semester.
+  if (!isOfficer(c.get('user'))) {
+    throw new HTTPException(403, {
+      message: 'Only officers can delete a project. Archive it instead.',
+    })
+  }
+  await requireCurrentDues(c.get('user'))
+
+  const earlier = await prisma.project.findMany({
+    where: { mergedIntoId: project.id },
+    select: { id: true, coverUrl: true },
+  })
+  const family = { in: [project.id, ...earlier.map((row) => row.id)] }
 
   // An uploaded cover goes with the project — nothing would reference it.
-  await deleteIfStored(project.coverUrl)
+  for (const row of [project, ...earlier]) await deleteIfStored(row.coverUrl)
 
   // And so does every uploaded gallery picture. The `ProjectImage` cascade takes the
   // rows; nothing in Postgres knows a string starting `/api/files/` is a reference, so
   // the bytes have to be swept by hand or they sit in `stored_files` for ever.
   const images = await prisma.projectImage.findMany({
-    where: { projectId: project.id },
+    where: { projectId: family },
     select: { url: true },
   })
   for (const image of images) {
@@ -1527,7 +1558,7 @@ projectManage.delete('/projects/:id', originGuard, requireAuth, writes, async (c
   // away with the project, which drops the reference and leaves the `stored_files` row
   // holding megabytes nothing can reach. Read the ids before the cascade eats the rows.
   const documents = await prisma.projectDocument.findMany({
-    where: { projectId: project.id },
+    where: { projectId: family },
     select: { fileId: true },
   })
 
@@ -1535,8 +1566,9 @@ projectManage.delete('/projects/:id', originGuard, requireAuth, writes, async (c
   // through `onDelete: Cascade`, silently and with no per-row code path, so this is the
   // last moment anything can know whose Discord roles just stopped being justified.
   const roster = await prisma.projectMember.findMany({
-    where: { projectId: project.id },
+    where: { projectId: family },
     select: { userId: true },
+    distinct: ['userId'],
   })
 
   // Members detach before their teams go: the (teamId, projectId) foreign key is
@@ -1544,10 +1576,10 @@ projectManage.delete('/projects/:id', originGuard, requireAuth, writes, async (c
   // by design.
   await prisma.$transaction([
     prisma.projectMember.updateMany({
-      where: { projectId: project.id },
+      where: { projectId: family },
       data: { teamId: null },
     }),
-    prisma.project.delete({ where: { id: project.id } }),
+    prisma.project.deleteMany({ where: { id: family } }),
   ])
 
   // After the cascade, because until then the RESTRICT on `project_documents` is exactly
@@ -1879,9 +1911,13 @@ projectManage.delete(
       })
     }
 
-    await prisma.projectMember.delete({
-      where: { projectId_userId: { projectId: project.id, userId } },
-    })
+    await prisma.$transaction([
+      prisma.projectMember.delete({
+        where: { projectId_userId: { projectId: project.id, userId } },
+      }),
+      // Or somebody from an older semester would keep the crew's role for two weeks.
+      prisma.projectRejoin.deleteMany({ where: { projectId: project.id, userId } }),
+    ])
 
     pushRoles(userId, `removed from ${project.title}`)
 

@@ -1071,7 +1071,7 @@ describe('joining a project', () => {
   it('refuses a project that is not in progress', async () => {
     await prisma.project.update({
       where: { id: projectId },
-      data: { status: ProjectStatus.COMPLETED },
+      data: { status: ProjectStatus.ARCHIVED },
     })
 
     const response = await request('POST', `/api/projects/${projectId}/join`, paidCookie)
@@ -1702,7 +1702,7 @@ describe('deleting a project', () => {
       data: { projectId, userId: paidId, teamId: team.id },
     })
 
-    const response = await request('DELETE', `/api/projects/${projectId}`, leadCookie)
+    const response = await request('DELETE', `/api/projects/${projectId}`, officerCookie)
     expect(response.status).toBe(200)
 
     expect(await prisma.project.findUnique({ where: { id: projectId } })).toBeNull()
@@ -1726,7 +1726,6 @@ describe('editing the writing', () => {
       title: 'PM Rover Renamed',
       summary: 'A rover, described in one line.',
       description: 'Two years of chassis work.\n\nAnd a second paragraph.',
-      season: '2035-2036',
       competition: 'UNIVERSITY ROVER CHALLENGE',
       galleryHeading: 'THE BUILD',
     })
@@ -1739,7 +1738,6 @@ describe('editing the writing', () => {
       title: 'PM Rover Renamed',
       summary: 'A rover, described in one line.',
       description: 'Two years of chassis work.\n\nAnd a second paragraph.',
-      season: '2035-2036',
       competition: 'UNIVERSITY ROVER CHALLENGE',
       galleryHeading: 'THE BUILD',
     })
@@ -1753,7 +1751,7 @@ describe('editing the writing', () => {
   it('clears the competition when the box is emptied', async () => {
     await prisma.project.update({
       where: { id: projectId },
-      data: { competition: 'UNIVERSITY ROVER CHALLENGE', season: '2035-2036' },
+      data: { competition: 'UNIVERSITY ROVER CHALLENGE', galleryHeading: 'THE BUILD' },
     })
 
     const response = await request('PATCH', `/api/projects/${projectId}`, leadCookie, {
@@ -1764,7 +1762,7 @@ describe('editing the writing', () => {
     expect(await response.json()).toMatchObject({
       competition: null,
       // Untouched: a patch says nothing about the columns it leaves out.
-      season: '2035-2036',
+      galleryHeading: 'THE BUILD',
     })
 
     const stored = await prisma.project.findUnique({ where: { id: projectId } })
@@ -2465,248 +2463,6 @@ describe('GET /api/me/projects', () => {
 })
 
 /**
- * Running last term's project again this term.
- *
- * A build that carries across semesters is several rows now, one per term, and this is how
- * the next one gets made. What it copies is the writing; what it deliberately doesn't copy
- * is the people.
- */
-describe('duplicating a project', () => {
-  const duplicate = (body: Record<string, unknown>) =>
-    request('POST', `/api/officer/projects/${projectId}/duplicate`, officerCookie, body)
-
-  beforeEach(async () => {
-    await prisma.project.update({
-      where: { id: projectId },
-      data: {
-        summary: 'A rover',
-        description: 'The long write-up',
-        competition: 'UNIVERSITY ROVER CHALLENGE',
-        // What this project calls its own sections travels with the writing: the same build
-        // next semester calls them the same things.
-        galleryHeading: 'THE BUILD',
-        coverUrl: 'https://example.com/cover.png',
-        coverFromGallery: false,
-        coverFocalX: 25,
-        coverFocalY: 75,
-        coverZoom: 2,
-        meetingRepeat: MeetingRepeat.WEEKLY,
-        meetingWeekdays: [2, 4],
-        meetingStartTime: '18:00',
-        meetingEndTime: '22:00',
-        meetingLocation: 'ENG2 Lab',
-        meetingTimes: { create: { day: '4', startTime: '19:00', endTime: '21:00' } },
-        meetingCancellations: { create: { date: '2035-10-16' } },
-        links: {
-          create: [
-            { label: 'Docs', url: 'https://example.com', sortOrder: 0 },
-            // The repository, which is an ordinary resource row now rather than
-            // a column of its own.
-            { label: 'Source code', url: 'https://example.com/repo', sortOrder: 1 },
-          ],
-        },
-      },
-    })
-  })
-
-  it('carries the writing across and stamps the new term', async () => {
-    const response = await duplicate({
-      slug: `${PREFIX}rover-2036`,
-      termYear: 2036,
-      termSeason: Season.SPRING,
-    })
-
-    expect(response.status).toBe(201)
-    expect(await response.json()).toMatchObject({
-      slug: `${PREFIX}rover-2036`,
-      title: 'PM Rover',
-      summary: 'A rover',
-      competition: 'UNIVERSITY ROVER CHALLENGE',
-      galleryHeading: 'THE BUILD',
-      // The cover's framing comes across with the bytes. Copying the picture and leaving
-      // these behind would recentre the one image the copy shows on `/projects` — the same
-      // failure as copying gallery rows without theirs.
-      coverFromGallery: false,
-      coverFocalX: 25,
-      coverFocalY: 75,
-      coverZoom: 2,
-      meetingRepeat: MeetingRepeat.WEEKLY,
-      meetingWeekdays: [2, 4],
-      meetingStartTime: '18:00',
-      meetingEndTime: '22:00',
-      meetingTimes: [{ day: '4', startTime: '19:00', endTime: '21:00' }],
-      termYear: 2036,
-      termSeason: Season.SPRING,
-    })
-  })
-
-  /**
-   * Dates belong to the term they were picked for, and none would land in the new one. A
-   * cancellation is a date too.
-   */
-  it("leaves last term's dates and cancellations behind", async () => {
-    await prisma.project.update({
-      where: { id: projectId },
-      data: {
-        meetingRepeat: MeetingRepeat.DATES,
-        meetingWeekdays: [],
-        meetingDates: ['2035-10-20'],
-      },
-    })
-
-    const response = await duplicate({ slug: `${PREFIX}rover-dated` })
-    const copy = (await response.json()) as { id: string }
-
-    expect(copy).toMatchObject({
-      meetingRepeat: null,
-      meetingDates: [],
-      meetingTimes: [],
-    })
-    expect(
-      await prisma.projectMeetingCancellation.count({ where: { projectId: copy.id } }),
-    ).toBe(0)
-  })
-
-  /**
-   * The whole reason the roster is left behind: a new term is when people decide again, and
-   * a copy that re-enrolled last spring's team would put a project back on the dashboard of
-   * somebody who has graduated.
-   */
-  it('starts with nobody on it', async () => {
-    const response = await duplicate({ slug: `${PREFIX}rover-empty` })
-    const copy = (await response.json()) as { id: string }
-
-    expect(await prisma.projectMember.count({ where: { projectId: copy.id } })).toBe(0)
-    // …even though the original has its lead on it.
-    expect(await prisma.projectMember.count({ where: { projectId } })).toBeGreaterThan(0)
-  })
-
-  it('copies the resource links', async () => {
-    const response = await duplicate({ slug: `${PREFIX}rover-links` })
-    const copy = (await response.json()) as { id: string }
-
-    const links = await prisma.projectLink.findMany({
-      where: { projectId: copy.id },
-      orderBy: { sortOrder: 'asc' },
-    })
-    // Both of them, the repository included — it's one of these rows now rather than a
-    // column, so "copies the writing" has to carry it here.
-    expect(links).toHaveLength(2)
-    expect(links[0]).toMatchObject({
-      label: 'Docs',
-      url: 'https://example.com',
-    })
-    expect(links[1]).toMatchObject({
-      label: 'Source code',
-      url: 'https://example.com/repo',
-    })
-  })
-
-  /**
-   * The sharp edge. Copying the image rows alone looks right in every test — both galleries
-   * render — and breaks on deletion, because every delete route calls `deleteIfStored` by
-   * hand and would take the bytes out from under the other project. So the copy gets its own
-   * `StoredFile`, and this says the two are genuinely separate.
-   */
-  it('copies an uploaded picture rather than sharing it', async () => {
-    const stored = await prisma.storedFile.create({
-      data: {
-        kind: FileKind.IMAGE,
-        mimeType: 'image/png',
-        byteSize: 4,
-        originalName: `${PREFIX}pic.png`,
-        data: Buffer.from([1, 2, 3, 4]),
-      },
-    })
-
-    await prisma.projectImage.create({
-      data: {
-        projectId,
-        url: `/api/files/${stored.id}`,
-        caption: 'On the bench',
-        sortOrder: 0,
-      },
-    })
-
-    const response = await duplicate({ slug: `${PREFIX}rover-gallery` })
-    const copy = (await response.json()) as { id: string }
-
-    const images = await prisma.projectImage.findMany({
-      where: { projectId: copy.id },
-    })
-    expect(images).toHaveLength(1)
-    expect(images[0]!.caption).toBe('On the bench')
-    expect(images[0]!.url).not.toBe(`/api/files/${stored.id}`)
-
-    // Deleting the copy's file must leave the original's where it is.
-    const copiedId = images[0]!.url.replace('/api/files/', '')
-    expect(await prisma.storedFile.count({ where: { id: copiedId } })).toBe(1)
-
-    await prisma.storedFile.deleteMany({ where: { id: copiedId } })
-    expect(await prisma.storedFile.count({ where: { id: stored.id } })).toBe(1)
-
-    await prisma.storedFile.deleteMany({ where: { id: stored.id } })
-  })
-
-  /** An external URL is somebody else's hosting: copied as written. */
-  it('leaves an external picture URL as it is', async () => {
-    await prisma.projectImage.create({
-      data: { projectId, url: 'https://example.com/rover.png', sortOrder: 0 },
-    })
-
-    const response = await duplicate({ slug: `${PREFIX}rover-external` })
-    const copy = (await response.json()) as { id: string }
-
-    const images = await prisma.projectImage.findMany({
-      where: { projectId: copy.id },
-    })
-    expect(images[0]!.url).toBe('https://example.com/rover.png')
-  })
-
-  /**
-   * Duplicating an archived project is how a build comes back, so inheriting the status
-   * would get the one case this route exists for wrong.
-   */
-  it('brings an archived project back as in progress', async () => {
-    await prisma.project.update({
-      where: { id: projectId },
-      data: { status: ProjectStatus.ARCHIVED, featured: true },
-    })
-
-    const response = await duplicate({ slug: `${PREFIX}rover-revived` })
-
-    expect(await response.json()).toMatchObject({
-      status: ProjectStatus.IN_PROGRESS,
-      featured: false,
-    })
-  })
-
-  it('refuses a slug that is already a project', async () => {
-    expect((await duplicate({ slug: `${PREFIX}rover` })).status).toBe(409)
-  })
-
-  it('refuses a season named without its year', async () => {
-    const response = await duplicate({
-      slug: `${PREFIX}rover-half`,
-      termSeason: Season.SPRING,
-    })
-
-    expect(response.status).toBe(400)
-  })
-
-  it('belongs to officers', async () => {
-    const response = await request(
-      'POST',
-      `/api/officer/projects/${projectId}/duplicate`,
-      leadCookie,
-      { slug: `${PREFIX}rover-nope` },
-    )
-
-    expect(response.status).toBe(403)
-  })
-})
-
-/**
  * An officer giving somebody a term, with no money involved.
  *
  * The cash-at-a-meeting case. It used to be a date typed into Prisma Studio, which covers
@@ -3256,7 +3012,7 @@ describe('project documents', () => {
   it('takes every document’s bytes with the project', async () => {
     const first = await published()
 
-    const response = await request('DELETE', `/api/projects/${projectId}`, leadCookie)
+    const response = await request('DELETE', `/api/projects/${projectId}`, officerCookie)
 
     expect(response.status).toBe(200)
     // The cascade takes the row and drops the reference; without the sweep in the delete

@@ -49,6 +49,7 @@ const clearRows = async () => {
 }
 
 let leadCookie: string
+let officerCookie = ''
 let leadId: string
 let projectId: string
 
@@ -86,6 +87,16 @@ beforeEach(async () => {
   leadId = lead.id
 
   const { token } = await createSession(lead.id)
+  // Deleting a project is officers' only.
+  const officer = await prisma.user.create({
+    data: {
+      fullName: 'Files Officer',
+      email: `${PREFIX}officer@ucf.edu`,
+      role: UserRole.OFFICER,
+      duesPaidThrough: new Date('2035-12-31T00:00:00'),
+    },
+  })
+  officerCookie = `${env.SESSION_COOKIE_NAME}=${(await createSession(officer.id)).token}`
   leadCookie = `${env.SESSION_COOKIE_NAME}=${token}`
 })
 
@@ -216,7 +227,7 @@ describe('cover uploads', () => {
 
     const response = await app.request(`/api/projects/${projectId}`, {
       method: 'DELETE',
-      headers: { cookie: leadCookie },
+      headers: { cookie: officerCookie },
     })
 
     expect(response.status).toBe(200)
@@ -331,7 +342,7 @@ describe('gallery uploads', () => {
 
     const response = await app.request(`/api/projects/${projectId}`, {
       method: 'DELETE',
-      headers: { cookie: leadCookie },
+      headers: { cookie: officerCookie },
     })
 
     expect(response.status).toBe(200)
