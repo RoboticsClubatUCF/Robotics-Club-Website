@@ -63,6 +63,14 @@ export async function termFor(
   return { termYear: term.year, termSeason: term.season }
 }
 
+/** The project's semester for a term, written if it hasn't got one. For a project's update. */
+export const semesterFor = (projectId: string, termYear: number, termSeason: Season) => ({
+  connectOrCreate: {
+    where: { projectId_termYear_termSeason: { projectId, termYear, termSeason } },
+    create: { termYear, termSeason },
+  },
+})
+
 /**
  * Whether a project's stamp is the term we are in.
  *

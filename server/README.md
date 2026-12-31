@@ -367,6 +367,11 @@ All officer-only (`requireOfficer`, which includes the dues check).
 | `POST /api/officer/past-officers/:id/move` | `{ direction: 'up' \| 'down' }` within the term |
 | `PATCH /api/officer/past-officers/terms` | `{ from, to }` renames a term on every row; onto an existing term merges them |
 | `POST` / `DELETE /api/officer/past-officers/:id/photo` | A headshot, shown when no linked account has one |
+| `GET /api/officer/organize` | Every project with the rows merged into it counted as one, and the merges its names suggest. Nothing public reads what this route writes yet. Writes to the list answer with it |
+| `POST /api/officer/organize/preview` · `/merge` | `{ ids }`, and `{ ids, title, slug }` to do it. The newest row stays; the rest point at it through `mergedIntoId` and keep their own rosters and pictures. 409 when two share a semester |
+| `PATCH /api/officer/organize/:id` · `POST /:id/split` | `archived`, `hidden`, `pinned`, `title`, `slug`; split takes a merged row back out |
+| `GET /api/officer/organize/:id` | A project's semesters and who was on each. Semester writes answer with this |
+| `POST /api/officer/organize/:id/semesters` · `PUT`/`DELETE …/:year/:season` · `POST …/people` · `DELETE …/people/:person` | Add a semester the site never had, write its `update` and `results`, add people by name or account. `:id` is the row that holds the semester |
 | `GET /api/officer/semesters/:year` | The three terms and their source (`override`, `calendar`, `fallback`), plus finals dates and source (null when unset) |
 | `PUT` / `DELETE /api/officer/semesters/:year/:season` | Club dates that override UCF's feed. Finals dates both or neither, inside the term. Flushes the semester cache. Affects future payments only |
 | `PATCH /api/lab` | `{ open }`. Opening is a 409 between 10pm and 8am Orlando time; closing always works; no-op writes nothing. Renames the Discord channel first and writes the row only if that worked: a 429 carries the rename cooldown (two per ten minutes), a 502 names Manage Channels. The sign in the channel is edited in place either way, and mentions nobody |

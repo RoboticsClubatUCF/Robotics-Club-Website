@@ -840,7 +840,7 @@ async function main() {
     const row = await prisma.project.upsert({
       where: { slug: project.slug },
       update: project,
-      create: { ...project, ...seededTerm },
+      create: { ...project, ...seededTerm, archived: false, semesters: { create: seededTerm } },
     })
 
     await seedPlaceholderPage(row.id, project.title)
@@ -868,7 +868,7 @@ async function main() {
     const created = await prisma.project.upsert({
       where: { slug: project.slug },
       update: project,
-      create: { ...project, ...seededTerm },
+      create: { ...project, ...seededTerm, archived: false, semesters: { create: seededTerm } },
     })
 
     await seedPlaceholderPage(created.id, project.title)
