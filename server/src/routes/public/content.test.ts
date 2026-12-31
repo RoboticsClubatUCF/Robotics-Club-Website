@@ -57,7 +57,11 @@ type PastOfficerRow = {
 type Project = { slug: string }
 /** What the term filters are asserted on — the pair, plus the slug that
     identifies the row across three responses. */
-type Term = { slug: string; termYear: number; termSeason: string }
+type Row = {
+  slug: string
+  status: string
+  semesters: { termYear: number; termSeason: string }[]
+}
 type ProjectDetail = {
   images: {
     id: string
@@ -141,7 +145,7 @@ describe('GET /api/projects', () => {
     for (const project of projects) {
       // `competition` may be null, but the key has to be there or the frontend
       // type is lying.
-      for (const field of ['slug', 'title', 'summary', 'season', 'competition']) {
+      for (const field of ['slug', 'title', 'summary', 'semesters', 'competition']) {
         expect(project, `project ${project.slug}`).toHaveProperty(field)
       }
     }
@@ -334,50 +338,30 @@ describe('GET /api/projects', () => {
     }
   })
 
-  /**
-   * The public list is one term with the rest behind a button, and the two halves have to
-   * cover the whole table between them — a project on neither is a project on no page at
-   * all, which is why `other` is the negation of `current`.
-   */
-  it('splits the whole list between term=current and term=other', async () => {
-    // Sequential rather than in parallel: both term filters resolve the current term off the
-    // academic calendar, and asking three times at once is three cold reads that need not
-    // agree.
-    const all = await get<Term[]>('/api/projects?limit=100')
-    const current = await get<Term[]>('/api/projects?term=current&limit=100')
-    const other = await get<Term[]>('/api/projects?term=other&limit=100')
+  /** Running or over, and nothing in between: a project on neither list is on no page at all. */
+  it('splits the whole list between running and archived', async () => {
+    const [all, running, archived] = await Promise.all([
+      get<Row[]>('/api/projects?limit=100'),
+      get<Row[]>('/api/projects?status=IN_PROGRESS&limit=100'),
+      get<Row[]>('/api/projects?status=ARCHIVED&limit=100'),
+    ])
 
-    const slugs = (rows: Term[]) => rows.map((row) => row.slug).sort()
-    expect(slugs([...current, ...other])).toEqual(slugs(all))
-    // Disjoint, not merely covering.
-    expect(current.filter((row) => other.some((old) => old.slug === row.slug)))
-      .toEqual([])
+    const slugs = (rows: Row[]) => rows.map((row) => row.slug)
+    expect(slugs([...running, ...archived]).sort()).toEqual(slugs(all).sort())
+    expect(running.every((row) => row.status === 'IN_PROGRESS')).toBe(true)
   })
 
-  /** One term in `current`, and it is the same one for every row in it. */
-  it('answers term=current with a single term', async () => {
-    const current = await get<Term[]>('/api/projects?term=current&limit=100')
-    const terms = new Set(
-      current.map((row) => `${String(row.termYear)}-${row.termSeason}`),
-    )
-    expect(terms.size).toBeLessThanOrEqual(1)
-  })
+  /** Each project says every semester it ran, newest first, and the archive reads down by the last. */
+  it('orders the archive by the last semester each one ran', async () => {
+    const archived = await get<Row[]>('/api/projects?status=ARCHIVED&limit=100')
+    const rank = (term: { termYear: number; termSeason: string }) =>
+      term.termYear * 10 + ['SPRING', 'SUMMER', 'FALL'].indexOf(term.termSeason)
 
-  /**
-   * The archive is read downwards by term, so it's ordered by term — not by `featured`,
-   * which is landing-page curation, and not by `startedAt`, which no route here writes.
-   */
-  it('orders term=other newest term first', async () => {
-    const other = await get<Term[]>('/api/projects?term=other&limit=100')
-    const rank = (row: Term) =>
-      row.termYear * 10 + ['SPRING', 'SUMMER', 'FALL'].indexOf(row.termSeason)
-
-    for (const [index, row] of other.entries()) {
-      if (index === 0) continue
-      expect(rank(other[index - 1]!), `row ${String(index)}`).toBeGreaterThanOrEqual(
-        rank(row),
-      )
+    for (const { semesters } of archived) {
+      expect(semesters.map(rank)).toEqual(semesters.map(rank).sort((a, b) => b - a))
     }
+    const last = archived.flatMap((row) => row.semesters.slice(0, 1).map(rank))
+    expect(last).toEqual([...last].sort((a, b) => b - a))
   })
 })
 

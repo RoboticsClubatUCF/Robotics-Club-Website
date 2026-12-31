@@ -139,7 +139,7 @@ eventManage.post(
 
     if (
       projectId &&
-      !(await prisma.project.findUnique({ where: { id: projectId } }))
+      !(await prisma.project.findFirst({ where: { id: projectId, mergedIntoId: null } }))
     ) {
       throw new HTTPException(404, { message: 'No such project' })
     }

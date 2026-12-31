@@ -1,12 +1,13 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { app } from '../../app.js'
+import { hashPassword } from '../../auth/password.js'
 import { createSession } from '../../auth/session.js'
 import { prisma } from '../../core/db.js'
 import { env } from '../../core/env.js'
 import { ProjectMemberRank, ProjectStatus, Season, UserRole } from '../../generated/prisma/enums.js'
 import { clearCalendarCache } from '../../membership/semester.js'
 
-/** The projects desk's ORGANIZE page. */
+/** The projects desk's ORGANIZE page, and the history a project's lead and officers write. */
 
 // Shares the officer router's app with routes that push roles, and the dev `.env` carries a
 // live bot token.
@@ -33,7 +34,8 @@ type Semester = {
   termSeason: Season
   update: string | null
   results: string | null
-  recorded: boolean
+  added: boolean
+  splits: boolean
   source: { id: string; title: string; slug: string } | null
   people: Person[]
 }
@@ -42,8 +44,7 @@ type Listed = {
   id: string
   slug: string
   title: string
-  newSlug: string | null
-  archived: boolean | null
+  status: ProjectStatus
   hidden: boolean
   pinned: boolean
   semesters: { termYear: number; termSeason: Season }[]
@@ -53,10 +54,10 @@ type List = { projects: Listed[]; suggestions: string[][] }
 const clear = async () => {
   await prisma.rateLimit.deleteMany({
     where: {
-      OR: ['organize:', 'officer:', 'manage:'].map((scope) => ({ key: { startsWith: scope } })),
+      OR: ['organize:', 'officer:', 'manage:', 'join:', 'account:'].map((scope) => ({ key: { startsWith: scope } })),
     },
   })
-  await prisma.project.deleteMany({ where: { slug: { startsWith: PREFIX } } })
+  await prisma.project.deleteMany({ where: { title: { startsWith: PREFIX } } })
   await prisma.user.deleteMany({ where: { email: { startsWith: PREFIX } } })
 }
 
@@ -116,10 +117,25 @@ const refused = async (response: Response | Promise<Response>, status: number) =
   (await ok<{ error: string }>(response, status)).error
 
 const read = () => ok<List>(call('GET'))
-const history = (id: string) => ok<History>(call('GET', `/${id}`))
+const history = (id: string) => ok<History>(send('GET', `/api/projects/${id}/history`))
+/** A write to a semester, which a project's lead can make as well as an officer. */
+const write = (method: string, path: string, body?: unknown, cookie?: string) =>
+  send(method, `/api/projects${path}`, body, cookie)
+const rejoins = (projectId: string) =>
+  prisma.projectRejoin.findMany({
+    where: { projectId },
+    select: { userId: true, discordRoleId: true },
+    orderBy: { user: { fullName: 'asc' } },
+  })
 const find = (list: List, id: string) => list.projects.find((project) => project.id === id)
 const spans = (project: { semesters: { termYear: number; termSeason: Season }[] }) =>
   project.semesters.map((semester) => `${semester.termSeason} ${semester.termYear}`)
+type Page = {
+  id: string
+  semesters: unknown[]
+  history: { current: boolean; people: unknown[] }[]
+}
+const publicly = (slug: string) => ok<Page>(app.request(`/api/projects/${PREFIX}${slug}`))
 const merge = (ids: string[], title = `${PREFIX}Rover`, slug = `${PREFIX}rover`) =>
   call('POST', '/merge', { ids, title, slug })
 
@@ -227,30 +243,38 @@ describe('merging', () => {
     expect(find(list, a)).toBeUndefined()
     expect(find(list, c)).toMatchObject({
       title: `${PREFIX}The Rover`,
-      slug: `${PREFIX}rover-3`,
-      newSlug: `${PREFIX}rover`,
+      slug: `${PREFIX}rover`,
     })
     expect(spans(find(list, c)!)).toEqual(['FALL 2002', 'SPRING 2002', 'FALL 2001'])
 
     const { semesters } = await history(c)
     expect(semesters.map((semester) => semester.source?.id ?? null)).toEqual([null, b, a])
+    expect(semesters.map((semester) => semester.splits)).toEqual([false, true, true])
     expect(semesters[2]!.people.map((one) => one.name)).toEqual(['Organize Somebody'])
 
     const after = await ok<List>(call('POST', `/${a}/split`))
-    expect(find(after, a)).toMatchObject({ title: `${PREFIX}Rover`, slug: `${PREFIX}rover-1` })
+    // Archived, whatever it was: an old semester left running would be reset into this one.
+    expect(find(after, a)).toMatchObject({
+      title: `${PREFIX}Rover`,
+      slug: `${PREFIX}rover-1`,
+      status: ProjectStatus.ARCHIVED,
+    })
     expect(spans(find(after, c)!)).toEqual(['FALL 2002', 'SPRING 2002'])
     expect(await prisma.projectMember.count({ where: { projectId: a } })).toBe(1)
   })
 
-  it('gives a split row its address back', async () => {
+  it('swaps addresses with a row that has the one it wants', async () => {
     const a = await row('rover', 'Rover', 2001, Season.FALL)
     const b = await row('rover-2', 'Rover', 2002, Season.SPRING)
-    await ok(merge([a, b]))
+    const list = await ok<List>(merge([a, b]))
+    expect(find(list, b)!.slug).toBe(`${PREFIX}rover`)
 
-    const list = await ok<List>(call('POST', `/${a}/split`))
-
-    expect(find(list, a)!.slug).toBe(`${PREFIX}rover`)
-    expect(find(list, b)!.newSlug).toBeNull()
+    // Both still find the project.
+    for (const slug of ['rover', 'rover-2']) {
+      expect(await publicly(slug)).toMatchObject({ id: b, slug: `${PREFIX}rover` })
+    }
+    const after = await ok<List>(call('POST', `/${a}/split`))
+    expect(find(after, a)!.slug).toBe(`${PREFIX}rover-2`)
   })
 
   it('moves a merged project onto a newer semester whole, keeping its address', async () => {
@@ -266,12 +290,10 @@ describe('merging', () => {
     expect(spans(find(list, c)!)).toEqual(['FALL 2002', 'SPRING 2002', 'FALL 2001'])
     const rows = await prisma.project.findMany({
       where: { id: { in: [a, b] } },
-      select: { mergedIntoId: true, newSlug: true },
+      select: { mergedIntoId: true },
     })
-    expect(rows).toEqual([
-      { mergedIntoId: c, newSlug: null },
-      { mergedIntoId: c, newSlug: null },
-    ])
+    expect(rows).toEqual([{ mergedIntoId: c }, { mergedIntoId: c }])
+    expect(await publicly('rover-1')).toMatchObject({ id: c })
   })
 
   it('refuses two rows from one semester, counting the ones already merged', async () => {
@@ -310,110 +332,249 @@ describe('merging', () => {
     expect(await prisma.project.count({ where: { id: { in: [a, b, c] }, mergedIntoId: null } })).toBe(2)
   })
 
-  it('refuses an address another project has, and holds the one it was given', async () => {
+  it('refuses an address another project has or used to have', async () => {
     const a = await row('rover-1', 'Rover', 2001, Season.FALL)
     const b = await row('rover-2', 'Rover', 2002, Season.SPRING)
     const other = await row('taken', 'Taken', 2003, Season.FALL)
+    await ok(call('PATCH', `/${other}`, { slug: `${PREFIX}moved` }))
 
-    expect(await refused(merge([a, b], undefined, `${PREFIX}taken`), 409)).toContain('address')
-    await ok(merge([a, b]))
-
-    // Nobody can start a project on it before the merged one moves in.
-    const copy = await send('POST', `/api/officer/projects/${other}/duplicate`, {
-      slug: `${PREFIX}rover`,
-    })
-    expect(copy.status).toBe(409)
+    for (const slug of ['taken', 'moved']) {
+      expect(await refused(merge([a, b], undefined, `${PREFIX}${slug}`), 409)).toContain('address')
+    }
+    // Its own old one it can have back.
+    const back = await ok<List>(call('PATCH', `/${other}`, { slug: `${PREFIX}taken` }))
+    expect(find(back, other)!.slug).toBe(`${PREFIX}taken`)
+    expect(await publicly('moved')).toMatchObject({ id: other })
   })
 
-  it('gives the older semesters back when the project is deleted', async () => {
-    const a = await row('rover-1', 'Rover', 2001, Season.FALL)
-    const b = await row('rover-2', 'Rover', 2002, Season.SPRING)
+  it('gives whoever was only on an older row two weeks to come back', async () => {
+    const [older, both] = await Promise.all([person('Older'), person('Stays')])
+    const a = await row('rover-1', 'Rover', 2001, Season.FALL, {
+      members: [older.id, both.id],
+      discordRoleId: CREW,
+    })
+    const b = await row('rover-2', 'Rover', 2002, Season.SPRING, { members: [both.id] })
     await ok(merge([a, b]))
 
+    expect(await rejoins(b)).toEqual([
+      { userId: older.id, discordRoleId: CREW },
+      { userId: both.id, discordRoleId: CREW },
+    ])
+    const asked = await ok<{ project: { id: string } }[]>(
+      send('GET', '/api/me/rejoins', undefined, await cookieFor(older.id)),
+    )
+    expect(asked.map((one) => one.project.id)).toEqual([b])
+    // Somebody still on it isn't asked.
+    expect(await ok(send('GET', '/api/me/rejoins', undefined, await cookieFor(both.id)))).toEqual([])
+
+    await ok(call('POST', `/${a}/split`))
+    expect(await rejoins(b)).toEqual([])
+  })
+
+  it('takes the say over a project from whoever only led an older row', async () => {
+    const [then, now] = await Promise.all([person('Then'), person('Now')])
+    const a = await row('rover-1', 'Rover', 2001, Season.FALL)
+    const b = await row('rover-2', 'Rover', 2002, Season.SPRING)
+    const lead = ProjectMemberRank.PROJECT_LEAD
+    await prisma.projectMember.createMany({
+      data: [
+        { projectId: a, userId: then.id, rank: lead },
+        { projectId: b, userId: now.id, rank: lead },
+      ],
+    })
+    await ok(merge([a, b]))
+    const words = { update: 'Built it.', results: null }
+    const put = async (userId: string) =>
+      (await write('PUT', `/${a}/semesters/2001/FALL`, words, await cookieFor(userId))).status
+
+    expect(await put(then.id)).toBe(403)
+    // The old semester is this lead's to write now.
+    expect(await put(now.id)).toBe(200)
+    const patch = async (id: string, userId: string) =>
+      (await send('PATCH', `/api/projects/${id}`, { summary: 'x' }, await cookieFor(userId))).status
+    expect(await patch(b, then.id)).toBe(403)
+    expect(await patch(b, now.id)).toBe(200)
+    // Nobody edits the old row itself.
+    expect(await patch(a, now.id)).toBe(404)
+  })
+
+  it('takes every semester when an officer deletes the project', async () => {
+    const lead = await person('Lead')
+    const a = await row('rover-1', 'Rover', 2001, Season.FALL)
+    const b = await row('rover-2', 'Rover', 2002, Season.SPRING)
+    await prisma.projectMember.create({
+      data: { projectId: b, userId: lead.id, rank: ProjectMemberRank.PROJECT_LEAD },
+    })
+    await ok(merge([a, b]))
+
+    expect((await send('DELETE', `/api/projects/${b}`, undefined, await cookieFor(lead.id))).status).toBe(403)
     expect((await send('DELETE', `/api/projects/${b}`)).status).toBe(200)
 
-    expect(find(await read(), a)).toMatchObject({ title: `${PREFIX}Rover` })
+    expect(await prisma.project.count({ where: { id: { in: [a, b] } } })).toBe(0)
   })
 })
 
 describe('deciding', () => {
-  it('archives, hides and renames, and follows the row when the name is put back', async () => {
+  it('archives, renames and moves a project, and the site follows', async () => {
     const id = await row('rover-1', 'Rover', 2001, Season.FALL)
-    expect(find(await read(), id)!.archived).toBeNull()
 
     const list = await ok<List>(
       call('PATCH', `/${id}`, {
-        archived: true,
-        hidden: true,
+        status: ProjectStatus.ARCHIVED,
         title: `${PREFIX}Moon Rover`,
         slug: `${PREFIX}moon`,
       }),
     )
-    expect(find(list, id)).toMatchObject({
-      archived: true,
-      hidden: true,
-      title: `${PREFIX}Moon Rover`,
-      newSlug: `${PREFIX}moon`,
-    })
+    const after = { status: 'ARCHIVED', title: `${PREFIX}Moon Rover`, slug: `${PREFIX}moon` }
+    expect(find(list, id)).toMatchObject(after)
+    expect(await publicly('moon')).toMatchObject(after)
+    expect(await publicly('rover-1')).toMatchObject(after)
+  })
 
-    const back = await ok<List>(
-      call('PATCH', `/${id}`, {
-        archived: false,
-        title: `${PREFIX}Rover`,
-        slug: `${PREFIX}rover-1`,
-      }),
-    )
-    expect(find(back, id)).toMatchObject({ archived: false, title: `${PREFIX}Rover`, newSlug: null })
-    expect(await prisma.project.findUnique({ where: { id }, select: { newTitle: true } })).toEqual({
-      newTitle: null,
+  it('hides a project from everybody but its crew and the officers', async () => {
+    const crew = await person('Crew')
+    const id = await row('rover-1', 'Rover', 2001, Season.FALL, { members: [crew.id] })
+    await prisma.event.create({
+      data: {
+        slug: `${PREFIX}demo`,
+        title: `${PREFIX}Demo`,
+        startsAt: new Date('2001-10-01T16:00:00Z'),
+        published: true,
+        projectId: id,
+      },
+    })
+    const listed = async () =>
+      (await ok<{ id: string }[]>(app.request('/api/projects?limit=100'))).some((one) => one.id === id)
+    const event = async () => (await app.request(`/api/events/${PREFIX}demo`)).status
+    const count = async () => (await ok<{ projects: number }>(app.request('/api/stats'))).projects
+    expect([await listed(), await event()]).toEqual([true, 200])
+    const before = await count()
+
+    await ok(call('PATCH', `/${id}`, { hidden: true }))
+
+    expect([await listed(), await event(), await count()]).toEqual([false, 404, before - 1])
+    expect((await app.request(`/api/projects/${PREFIX}rover-1`)).status).toBe(404)
+    // Still on the officers' list, and on its crew's dashboard.
+    expect(find(await read(), id)!.hidden).toBe(true)
+    const mine = `/api/me/projects/${PREFIX}rover-1`
+    expect((await send('GET', mine, undefined, await cookieFor(crew.id))).status).toBe(200)
+    expect((await send('GET', mine)).status).toBe(200)
+    expect((await send('GET', mine, undefined, member)).status).toBe(404)
+    expect((await send('POST', `/api/projects/${id}/join`, undefined, member)).status).toBe(404)
+  })
+
+  it('lets a lead archive, and only an officer bring it back', async () => {
+    const lead = await person('Lead')
+    const id = await row('rover-1', 'Rover', 2001, Season.FALL)
+    await prisma.projectMember.create({
+      data: { projectId: id, userId: lead.id, rank: ProjectMemberRank.PROJECT_LEAD },
+    })
+    const cookie = await cookieFor(lead.id)
+    const set = async (status: ProjectStatus, by?: string) =>
+      (await send('PATCH', `/api/projects/${id}`, { status }, by)).status
+
+    expect(await set(ProjectStatus.ARCHIVED, cookie)).toBe(200)
+    expect((await send('POST', `/api/projects/${id}/join`, undefined, member)).status).toBe(409)
+    expect(await set(ProjectStatus.IN_PROGRESS, cookie)).toBe(403)
+    expect(await set(ProjectStatus.IN_PROGRESS)).toBe(200)
+  })
+})
+
+describe('the public page', () => {
+  it('counts an archived project’s last semester as history, added names and all', async () => {
+    const crew = await person('Crew')
+    const id = await row('rover-1', 'Rover', 2001, Season.FALL)
+    await prisma.projectMember.create({
+      data: { projectId: id, userId: crew.id, publiclyListed: true },
+    })
+    expect((await publicly('rover-1')).history[0]).toMatchObject({ current: true, people: [] })
+
+    await ok(call('PATCH', `/${id}`, { status: ProjectStatus.ARCHIVED }))
+    await ok(write('POST', `/${id}/semesters/2001/FALL/people`, { name: 'Never Signed Up' }), 201)
+
+    expect((await publicly('rover-1')).history[0]).toMatchObject({
+      current: false,
+      people: [{ name: 'Organize Crew' }, { name: 'Never Signed Up' }],
     })
   })
 
-  it('changes nothing the public site reads', async () => {
+  it('tells a project’s history, with only the names the club may print', async () => {
+    const [listed, unlisted] = await Promise.all([person('Listed'), person('Unlisted')])
     const a = await row('rover-1', 'Rover', 2001, Season.FALL)
-    const b = await row('rover-2', 'Rover', 2002, Season.SPRING)
-    const publicly = async () => ({
-      list: ((await (await app.request('/api/projects?limit=100')).json()) as { id: string }[]).filter(
-        (project) => [a, b].includes(project.id),
-      ),
-      pages: await Promise.all(
-        ['rover-1', 'rover-2'].map(async (slug) =>
-          (await app.request(`/api/projects/${PREFIX}${slug}`)).json(),
-        ),
-      ),
-      stats: await (await app.request('/api/stats')).json(),
+    await prisma.projectMember.createMany({
+      data: [
+        { projectId: a, userId: listed.id, publiclyListed: true },
+        { projectId: a, userId: unlisted.id },
+      ],
     })
-    const before = await publicly()
+    await prisma.project.update({ where: { id: a }, data: { description: 'The first one.' } })
+    const b = await row('rover-2', 'Rover', 2002, Season.SPRING)
+    await ok(merge([a, b]))
+    await ok(
+      write('PUT', `/${a}/semesters/2001/FALL`, { update: 'Built it.', results: 'Third.' }),
+    )
 
-    await ok(merge([a, b], `${PREFIX}Renamed`))
-    await ok(call('PATCH', `/${b}`, { archived: true, hidden: true, pinned: true }))
-    await ok(call('POST', `/${b}/semesters`, { termYear: 2000, termSeason: Season.FALL }), 201)
+    const page = await publicly('rover')
+    expect(page.semesters).toEqual([
+      { termYear: 2002, termSeason: 'SPRING' },
+      { termYear: 2001, termSeason: 'FALL' },
+    ])
+    expect(page.history[0]).toMatchObject({ current: true, people: [] })
+    expect(page.history[1]).toMatchObject({
+      current: false,
+      update: 'Built it.',
+      results: 'Third.',
+      writeUp: 'The first one.',
+      people: [{ name: 'Organize Listed', rank: 'MEMBER' }],
+    })
+    expect(JSON.stringify(page)).not.toContain('Unlisted')
+  })
 
-    expect(await publicly()).toEqual(before)
-    expect(before.list).toHaveLength(2)
+  it('keeps a listed name when its account goes, and no other', async () => {
+    const password = 'a-long-test-password'
+    const passwordHash = await hashPassword(password)
+    const [listed, unlisted] = await Promise.all([
+      person('Listed', UserRole.MEMBER, { passwordHash }),
+      person('Unlisted', UserRole.MEMBER, { passwordHash }),
+    ])
+    const id = await row('rover-1', 'Rover', 2001, Season.FALL)
+    await prisma.projectMember.createMany({
+      data: [
+        { projectId: id, userId: listed.id, publiclyListed: true },
+        { projectId: id, userId: unlisted.id },
+      ],
+    })
+
+    for (const user of [listed, unlisted]) {
+      const cookie = await cookieFor(user.id)
+      expect((await send('DELETE', '/api/account', { password }, cookie)).status).toBe(200)
+    }
+
+    const [semester] = (await history(id)).semesters
+    expect(semester!.people.map((one) => one.name)).toEqual(['Organize Listed'])
   })
 })
 
 describe('a project’s semesters', () => {
   const words = { update: 'Rebuilt the arm.', results: 'Third at the regional.' }
   const add = (id: string, termYear: number, termSeason: Season) =>
-    call('POST', `/${id}/semesters`, { termYear, termSeason })
+    write('POST', `/${id}/semesters`, { termYear, termSeason })
 
   it('adds one the site never had, edits it and removes it', async () => {
     const id = await row('rover-1', 'Rover', 2002, Season.SPRING)
 
     const added = await ok<History>(add(id, 2001, Season.FALL), 201)
     expect(spans(added)).toEqual(['SPRING 2002', 'FALL 2001'])
-    expect(added.semesters[1]).toMatchObject({ update: null, recorded: false, source: null })
-    const written = await ok<History>(call('PUT', `/${id}/semesters/2001/FALL`, words))
+    expect(added.semesters[1]).toMatchObject({ update: null, added: true, source: null })
+    const written = await ok<History>(write('PUT', `/${id}/semesters/2001/FALL`, words))
     expect(written.semesters[1]).toMatchObject(words)
 
     const edited = await ok<History>(
-      call('PUT', `/${id}/semesters/2001/FALL`, { update: '  ', results: 'Second.' }),
+      write('PUT', `/${id}/semesters/2001/FALL`, { update: '  ', results: 'Second.' }),
     )
     expect(edited.semesters[1]).toMatchObject({ update: null, results: 'Second.' })
 
-    const removed = await ok<History>(call('DELETE', `/${id}/semesters/2001/FALL`))
+    const removed = await ok<History>(write('DELETE', `/${id}/semesters/2001/FALL`))
     expect(spans(removed)).toEqual(['SPRING 2002'])
   })
 
@@ -422,17 +583,17 @@ describe('a project’s semesters', () => {
     const b = await row('rover-2', 'Rover', 2002, Season.SPRING)
     await ok(merge([a, b]))
 
-    const edited = await ok<History>(call('PUT', `/${a}/semesters/2001/FALL`, words))
+    const edited = await ok<History>(write('PUT', `/${a}/semesters/2001/FALL`, words))
     expect(edited.id).toBe(b)
     expect(edited.semesters[1]).toMatchObject(words)
 
     expect(await refused(add(b, 2001, Season.FALL), 409)).toContain('Fall 2001')
-    expect((await call('PUT', `/${b}/semesters/2001/FALL`, words)).status).toBe(404)
+    expect((await write('PUT', `/${b}/semesters/2001/FALL`, words)).status).toBe(404)
   })
 
   it('keeps what was written when somebody adds the semester again', async () => {
     const id = await row('rover-1', 'Rover', 2001, Season.FALL)
-    await ok(call('PUT', `/${id}/semesters/2001/FALL`, words))
+    await ok(write('PUT', `/${id}/semesters/2001/FALL`, words))
 
     expect(await refused(add(id, 2001, Season.FALL), 409)).toContain('Fall 2001')
 
@@ -443,8 +604,8 @@ describe('a project’s semesters', () => {
     const id = await row('rover-1', 'Rover', 2001, Season.FALL)
 
     expect(await refused(add(id, 2099, Season.FALL), 400)).toContain('Fall 2099')
-    expect((await call('DELETE', `/${id}/semesters/2001/FALL`)).status).toBe(409)
-    expect((await call('DELETE', `/${id}/semesters/2001/SPRING`)).status).toBe(404)
+    expect((await write('DELETE', `/${id}/semesters/2001/FALL`)).status).toBe(409)
+    expect((await write('DELETE', `/${id}/semesters/2001/SPRING`)).status).toBe(404)
   })
 
   it('adds people by name or account, once each, and takes them off', async () => {
@@ -452,9 +613,13 @@ describe('a project’s semesters', () => {
     const id = await row('rover-1', 'Rover', 2001, Season.FALL, { members: [crew.id] })
     const people = `/${id}/semesters/2001/FALL/people`
 
-    await ok(call('POST', people, { name: 'Never Signed Up', title: 'Wiring' }), 201)
+    // Not while it's running, when the roster is whoever has joined.
+    expect(await refused(write('POST', people, { name: 'Too Soon' }), 409)).toContain('still running')
+    await ok(call('PATCH', `/${id}`, { status: ProjectStatus.ARCHIVED }))
+
+    await ok(write('POST', people, { name: 'Never Signed Up', title: 'Wiring' }), 201)
     const added = await ok<History>(
-      call('POST', people, {
+      write('POST', people, {
         name: 'Organize Past',
         userId: past.id,
         rank: ProjectMemberRank.PROJECT_LEAD,
@@ -467,53 +632,28 @@ describe('a project’s semesters', () => {
     expect(added.semesters[0]!.people[0]!.id).toBeNull()
 
     for (const userId of [crew.id, past.id]) {
-      expect(await refused(call('POST', people, { name: 'Again', userId }), 409)).toContain('already')
+      expect(await refused(write('POST', people, { name: 'Again', userId }), 409)).toContain('already')
     }
 
     const gone = added.semesters[0]!.people[2]!.id!
-    expect(names(await ok<History>(call('DELETE', `${people}/${gone}`)))).toEqual([
+    expect(names(await ok<History>(write('DELETE', `${people}/${gone}`)))).toEqual([
       'Organize Crew',
       'Organize Past',
     ])
-    expect((await call('DELETE', `${people}/${gone}`)).status).toBe(404)
+    expect((await write('DELETE', `${people}/${gone}`)).status).toBe(404)
   })
 
   it('keeps the name of somebody whose account goes', async () => {
     const past = await person('Past')
     const id = await row('rover-1', 'Rover', 2001, Season.FALL)
+    await ok(call('PATCH', `/${id}`, { status: ProjectStatus.ARCHIVED }))
     await ok(
-      call('POST', `/${id}/semesters/2001/FALL/people`, { name: 'Organize Past', userId: past.id }),
+      write('POST', `/${id}/semesters/2001/FALL/people`, { name: 'Organize Past', userId: past.id }),
       201,
     )
 
     await prisma.user.delete({ where: { id: past.id } })
 
     expect((await history(id)).semesters[0]!.people.map((one) => one.name)).toEqual(['Organize Past'])
-  })
-})
-
-describe('the other project routes', () => {
-  it('gives a copied project its semester and marks it running', async () => {
-    const source = await row('rover-1', 'Rover', 2001, Season.FALL)
-    const copy = await ok<{ id: string }>(
-      send('POST', `/api/officer/projects/${source}/duplicate`, {
-        slug: `${PREFIX}copy`,
-        termYear: 2002,
-        termSeason: Season.SPRING,
-      }),
-      201,
-    )
-
-    const listed = find(await read(), copy.id)!
-    expect(listed.archived).toBe(false)
-    expect(spans(listed)).toEqual(['SPRING 2002'])
-  })
-
-  it('keeps the old semester when a project is rolled into a new one', async () => {
-    const id = await row('rover-1', 'Rover', 2001, Season.FALL)
-
-    await ok(send('PATCH', `/api/projects/${id}`, { termYear: 2002, termSeason: Season.SPRING }))
-
-    expect(spans(find(await read(), id)!)).toEqual(['SPRING 2002', 'FALL 2001'])
   })
 })

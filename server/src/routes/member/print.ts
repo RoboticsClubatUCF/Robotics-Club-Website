@@ -176,8 +176,8 @@ print.post(
     const projectId = field(body['projectId']) ?? null
 
     if (projectId) {
-      const membership = await prisma.projectMember.findUnique({
-        where: { projectId_userId: { projectId, userId: user.id } },
+      const membership = await prisma.projectMember.findFirst({
+        where: { projectId, userId: user.id, project: { mergedIntoId: null } },
         select: { projectId: true },
       })
 

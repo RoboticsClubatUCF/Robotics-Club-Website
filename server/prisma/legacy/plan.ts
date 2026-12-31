@@ -402,7 +402,6 @@ export interface MappedProject {
   description: string | null
   termYear: number
   termSeason: Season
-  season: string
   status: ProjectStatus
   coverUrl: string | null
   /**
@@ -430,8 +429,6 @@ const SEASONS: Record<string, Season> = {
  * three `Project` rows sharing a title, and 53 rows are 23 distinct projects that way. This
  * schema's `slug` is unique and each project carries one `(termYear, termSeason)`, so the
  * term goes into the slug and every old row keeps its own page.
- *
- * `season` — the free-text one the page prints — gets the readable form of the same pair.
  */
 export function mapProject(project: Row, pictures: Map<string, Row>, now: Date): MappedProject {
   const season = SEASONS[project.season ?? 'Fall'] ?? Season.FALL
@@ -448,12 +445,9 @@ export function mapProject(project: Row, pictures: Map<string, Row>, now: Date):
     description: project.description === '' ? null : project.description,
     termYear: year,
     termSeason: season,
-    season: `${season.charAt(0)}${season.slice(1).toLowerCase()} ${year}`,
     // Nothing in the old row says whether a build finished, so the term does. Anything from a
-    // year the club has finished is done by definition. Wrong for an abandoned project, and
-    // an officer can correct one — inventing `ARCHIVED` for 40 of them couldn't be corrected,
-    // because nobody would know to look.
-    status: year >= now.getUTCFullYear() ? ProjectStatus.IN_PROGRESS : ProjectStatus.COMPLETED,
+    // year the club has finished is over by definition, and an officer can restore one.
+    status: year >= now.getUTCFullYear() ? ProjectStatus.IN_PROGRESS : ProjectStatus.ARCHIVED,
     // Every one of the 48 old pictures is an external URL, so there's nothing to upload and
     // `imageSrc` passes them straight through.
     coverUrl: picture?.data ?? null,

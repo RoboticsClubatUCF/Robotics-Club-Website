@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { validate } from '../../core/validate.js'
-import { isOfficer } from '../../auth/authz.js'
+import { isOfficer, membershipOf } from '../../auth/authz.js'
 import { prisma } from '../../core/db.js'
 import {
   asMemberEvent,
@@ -9,18 +10,21 @@ import {
   meetingProjectSelect,
 } from '../../projects/meetings.js'
 import { allowanceFor } from '../../printing/printAllowance.js'
-import { isCurrentTerm } from '../../projects/projectTerm.js'
-import { currentTerm } from '../../membership/semester.js'
+import { projectAt, publicEvent, readProjectDetail } from '../../projects/projectDetail.js'
+import { pastSeats } from '../../projects/semesters.js'
 import { type AuthEnv, requireAuth } from '../../auth/session.js'
 import { loanSelect } from './equipment.js'
 import { managedProjectSelect } from '../officer/officer.js'
 import { printSelect, withGrams } from './print.js'
-import { PrintRequestStatus } from '../../generated/prisma/enums.js'
+import { PrintRequestStatus, ProjectStatus } from '../../generated/prisma/enums.js'
 
 /**
  * The signed-in member's own view of the club — everything here is "mine".
  *
- *   GET /api/me/projects        -> my memberships: project, rank, team, term
+ *   GET /api/me/projects        -> my memberships: project, rank, team
+ *   GET /api/me/projects/:slug  -> a project's page, hidden ones included when they're mine
+ *   GET /api/me/history         -> the semesters I was on a project before this one
+ *   GET /api/me/rejoins         -> projects asking whether I'm back
  *   GET /api/me/events?from&to  -> the calendar as I see it
  *   GET /api/me/print-requests  -> my 3D print requests, newest first
  *   GET /api/me/print-allowance -> grams left for my own prints this term
@@ -32,43 +36,89 @@ import { PrintRequestStatus } from '../../generated/prisma/enums.js'
 export const me = new Hono<AuthEnv>()
 
 /**
- * Every membership, this term's and every term's, each one flagged.
+ * Every project I'm on the roster of, running and archived, each one flagged.
  *
- * Filtered here it would be a smaller response and a worse one. The dashboard reads
- * this once for the whole section and hands it to the rail, the overview and every
- * project page under it — including a past project's manage page, which resolves the
- * project by finding its slug in this list.
- *
- * So the split is a flag, and the two audiences filter it in opposite directions. It
- * also costs nothing: the past-projects page needs no request of its own.
+ * The dashboard reads this once for the whole section and hands it to the rail, the overview and
+ * every project page under it, an archived project's manage page included. So the split is a flag
+ * rather than a filter. Earlier semesters are `/history`.
  */
 me.get('/projects', requireAuth, async (c) => {
-  const [memberships, term] = await Promise.all([
-    prisma.projectMember.findMany({
-      where: { userId: c.get('user').id },
-      orderBy: { project: { title: 'asc' } },
-      select: {
-        rank: true,
-        title: true,
-        publiclyListed: true,
-        team: { select: { id: true, name: true } },
-        // The managed select rather than the public one: the dashboard prints the
-        // meeting line, which public listings have no use for.
-        project: { select: managedProjectSelect },
-      },
-    }),
-    // Cached for a day per instance, so this is arithmetic rather than a read of UCF's
-    // calendar on every dashboard load.
-    currentTerm(),
-  ])
+  const memberships = await prisma.projectMember.findMany({
+    where: { userId: c.get('user').id, project: { mergedIntoId: null } },
+    orderBy: { project: { title: 'asc' } },
+    select: {
+      rank: true,
+      title: true,
+      publiclyListed: true,
+      team: { select: { id: true, name: true } },
+      // The managed select rather than the public one: the dashboard prints the
+      // meeting line, which public listings have no use for.
+      project: { select: managedProjectSelect },
+    },
+  })
 
   return c.json(
     memberships.map((membership) => ({
       ...membership,
-      // Beside `rank`, not inside `project`. Everything in there is a column, and a
-      // computed flag among them is the thing somebody later "tidies up" into the
-      // database — where it would be wrong for a fortnight every August.
-      current: isCurrentTerm(membership.project, term),
+      current: membership.project.status === ProjectStatus.IN_PROGRESS,
+    })),
+  )
+})
+
+/** A project's page, for a hidden one: its crew and the officers see what the public can't. */
+me.get('/projects/:slug', requireAuth, async (c) => {
+  const user = c.get('user')
+  const project = await projectAt(c.req.param('slug'))
+  // The same answer for a hidden project as for none, so the address gives nothing away.
+  if (!project || (project.hidden && !isOfficer(user) && !(await membershipOf(user.id, project.id)))) {
+    throw new HTTPException(404, { message: 'No such project' })
+  }
+
+  return c.json(await readProjectDetail(project.id))
+})
+
+/** Every semester I was on a project, newest first, except the ones I'm on now. */
+me.get('/history', requireAuth, async (c) => {
+  const seats = await pastSeats(c.get('user').id)
+
+  return c.json(
+    seats.map(({ listed: _listed, project: { slug, title }, ...seat }) => ({
+      ...seat,
+      project: { slug, title },
+    })),
+  )
+})
+
+/**
+ * Projects a new semester took me off, while there's still time to say I'm back. Joining and
+ * `DELETE /api/projects/:id/rejoin` are the two answers.
+ */
+me.get('/rejoins', requireAuth, async (c) => {
+  const userId = c.get('user').id
+  const rejoins = await prisma.projectRejoin.findMany({
+    where: {
+      userId,
+      until: { gt: new Date() },
+      project: {
+        status: ProjectStatus.IN_PROGRESS,
+        mergedIntoId: null,
+        // Already back, or never off it: a merge leaves a row for everybody on an older semester.
+        members: { none: { userId } },
+      },
+    },
+    orderBy: { project: { title: 'asc' } },
+    select: {
+      until: true,
+      discordRoleId: true,
+      project: { select: { id: true, slug: true, title: true } },
+    },
+  })
+
+  return c.json(
+    rejoins.map(({ discordRoleId, ...rejoin }) => ({
+      ...rejoin,
+      /** Whether there's a Discord role to lose. */
+      keepsRole: discordRoleId !== null,
     })),
   )
 })
@@ -113,8 +163,10 @@ me.get(
             : [
                 {
                   OR: [
-                    { published: true },
-                    { project: { members: { some: { userId: user.id } } } },
+                    publicEvent,
+                    { project: { mergedIntoId: null, members: { some: { userId: user.id } } } },
+                    // And its earlier semesters', for whoever is on the project now.
+                    { project: { mergedInto: { members: { some: { userId: user.id } } } } },
                   ],
                 },
               ]),
@@ -159,8 +211,10 @@ me.get(
     const projects = await prisma.project.findMany({
       where: {
         meetingRepeat: { not: null },
+        mergedIntoId: null,
+        status: ProjectStatus.IN_PROGRESS,
         OR: [
-          { meetingsPublic: true },
+          { meetingsPublic: true, hidden: false },
           { members: { some: { userId: user.id } } },
         ],
       },

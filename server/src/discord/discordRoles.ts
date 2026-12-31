@@ -174,17 +174,21 @@ interface Standing {
     rank: ProjectMemberRank
     project: { discordRoleId: string | null }
   }[]
+  /** Projects a new semester took them off, and until when they keep the crew's role. */
+  projectRejoins: { until: Date; discordRoleId: string | null }[]
 }
 
 /**
  * Every role this person should be carrying.
  *
- * All four rules are a union across their memberships, and that's load-bearing:
+ * All the rules are a union across their memberships, and that's load-bearing:
  * standing somebody down as lead of one project must not take the Project Leads role
- * while they still lead another, and leaving last semester's row of a build that runs
- * on must not take the crew role while they're on this semester's. Duplicating a
- * project makes the second ordinary rather than rare, which is why this is recomputed
- * whole every time rather than patched by delta.
+ * while they still lead another, and two projects may share a crew role. That's why this
+ * is recomputed whole every time rather than patched by delta.
+ *
+ * A row merged into a newer one doesn't count, here or in `standingSelect`: only a
+ * project's current roster is its crew. Whoever that leaves out has a rejoin row, and
+ * keeps the role while it lasts.
  */
 export function desiredRoles(user: Standing, now: Date): Set<string> {
   const wanted = new Set<string>()
@@ -235,6 +239,12 @@ export function desiredRoles(user: Standing, now: Date): Set<string> {
     }
   }
 
+  for (const rejoin of user.projectRejoins) {
+    if (rejoin.discordRoleId !== null && rejoin.until > now) {
+      wanted.add(rejoin.discordRoleId)
+    }
+  }
+
   return wanted
 }
 
@@ -246,8 +256,10 @@ const standingSelect = {
   duesPaidThrough: true,
   printQueueGrantedAt: true,
   projects: {
+    where: { project: { mergedIntoId: null } },
     select: { rank: true, project: { select: { discordRoleId: true } } },
   },
+  projectRejoins: { select: { until: true, discordRoleId: true } },
 } as const
 
 /**
@@ -392,14 +404,17 @@ export async function syncUserRoles(
  * would pay two calls per person and fire them all at once; a twenty-member project
  * would be forty simultaneous requests. One walk and a serial diff is cheaper from
  * about three people upwards.
+ *
+ * Answers whether it got as far as it could: false only when the guild couldn't be read,
+ * for a caller with something to try again.
  */
 export async function syncUsersRoles(
   userIds: string[],
   reason: string,
   now: Date = new Date(),
-): Promise<void> {
-  if (userIds.length === 0) return
-  if (!(await configured())) return
+): Promise<boolean> {
+  if (userIds.length === 0) return true
+  if (!(await configured())) return true
 
   const users = await prisma.user.findMany({
     where: {
@@ -409,10 +424,10 @@ export async function syncUsersRoles(
     select: standingSelect,
   })
 
-  if (users.length === 0) return
+  if (users.length === 0) return true
 
   const result = await guildRoster()
-  if (result.status !== 'ok') return
+  if (result.status !== 'ok') return false
 
   const managed = await managedRoles()
 
@@ -433,6 +448,8 @@ export async function syncUsersRoles(
       await pause()
     }
   }
+
+  return true
 }
 
 /**

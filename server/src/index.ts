@@ -17,6 +17,7 @@ import { env } from './core/env.js'
 import { sweepReturnReminders } from './equipment/equipmentReminder.js'
 import { sweepLabStatus } from './lab/labStatus.js'
 import { mailConfigured } from './email/mail.js'
+import { endRejoins, resetSemesters } from './projects/semesterReset.js'
 import { sweepLapsedMembers } from './membership/membershipSweep.js'
 import { sweepRateLimits } from './core/rateLimit.js'
 import { sweepPrintDrafts } from './printing/printLifecycle.js'
@@ -207,7 +208,24 @@ const sweep = setInterval(
     //
     // It also means `sweepLapsedMembers` needs no hook of its own: it demotes in one
     // bulk `updateMany`, and the role sweep straight afterwards covers it.
-    void sweepLapsedMembers()
+    //
+    // The projects' new semester comes first of all, since it changes who is on what.
+    void resetSemesters()
+      .then((report) => {
+        if (report.projects > 0) {
+          console.log(
+            `semester reset: ${String(report.projects)} project(s) moved on, ${String(report.cleared)} member(s) asked to rejoin`,
+          )
+        }
+        return endRejoins()
+      })
+      .then((ended) => {
+        if (ended > 0) console.log(`semester reset: ${String(ended)} place(s) let go`)
+      })
+      .catch((error: unknown) => {
+        console.error('semester reset failed', error)
+      })
+      .then(() => sweepLapsedMembers())
       .then((report) => {
         // Quiet unless it did something. Most of the year there is nothing
         // expired for anybody and this returns on the first query.

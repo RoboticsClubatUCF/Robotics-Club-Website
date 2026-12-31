@@ -484,7 +484,8 @@ export async function clubTitleProblem(
   if (!claims.lead || officer) return null
 
   const leads = await prisma.projectMember.count({
-    where: { userId, rank: { in: LEAD_RANKS } },
+    // On a project as it is now: having led it in 2023 isn't leading it.
+    where: { userId, rank: { in: LEAD_RANKS }, project: { mergedIntoId: null } },
   })
 
   return leads > 0 ? null : TITLE_REFUSALS.clubLead

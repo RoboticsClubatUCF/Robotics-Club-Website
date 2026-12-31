@@ -103,6 +103,7 @@ const rover = (over: Partial<MeetingProject> = {}): MeetingProject => ({
   slug: 'test-meetings-rover',
   title: 'Rover',
   termYear: 2035,
+  meetingsCarried: false,
   termSeason: Season.FALL,
   meetingRepeat: MeetingRepeat.WEEKLY,
   meetingWeekdays: [2, 4],

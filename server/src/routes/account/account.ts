@@ -671,7 +671,7 @@ account.post(
  * The cascades take the sessions, dues payments, print requests, loans and project
  * memberships with the row. Closed officer terms survive with the name already written
  * on them and a null `userId` — the club's archive isn't somebody's to delete by
- * leaving.
+ * leaving. So does a project's history, for a name its public roster was printing.
  *
  * Two things are refused rather than cascaded, both cases where deleting leaves the
  * club holding a problem it can't see. Equipment still out: the loan row is the only
@@ -746,7 +746,38 @@ account.delete(
       owned.printRequests.map((request) => request.id),
     )
 
-    await prisma.user.delete({ where: { id: me.id } })
+    // The club's history keeps the names it was allowed to print, and only those. A roster row
+    // goes with the account, so a listed one is written into its semester first.
+    await prisma.$transaction(async (tx) => {
+      const seats = await tx.projectMember.findMany({
+        where: { userId: me.id, publiclyListed: true },
+        select: {
+          rank: true,
+          title: true,
+          team: { select: { name: true } },
+          project: { select: { id: true, termYear: true, termSeason: true } },
+        },
+      })
+
+      for (const { rank, title, team, project } of seats) {
+        const term = { termYear: project.termYear, termSeason: project.termSeason }
+        const person = { name: owned.fullName, rank, title, teamName: team?.name ?? null }
+        const { id: semesterId } = await tx.projectSemester.upsert({
+          where: { projectId_termYear_termSeason: { projectId: project.id, ...term } },
+          create: { projectId: project.id, ...term },
+          update: {},
+          select: { id: true },
+        })
+        await tx.projectSemesterPerson.upsert({
+          where: { semesterId_userId: { semesterId, userId: me.id } },
+          create: { semesterId, userId: me.id, ...person },
+          update: { listed: true },
+        })
+      }
+
+      await tx.projectSemesterPerson.deleteMany({ where: { userId: me.id, listed: false } })
+      await tx.user.delete({ where: { id: me.id } })
+    })
 
     // After the account is actually gone. Cleanup that can fail the request it rides on
     // is worse than a stray row, which is the rule `deleteIfStored` already follows.
