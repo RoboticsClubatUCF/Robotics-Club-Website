@@ -44,6 +44,7 @@ import {
 import { useApi } from '../../lib/api/useApi'
 import { SubNav } from '../../components/dashboard/SubNav'
 import { SubPage } from '../../components/dashboard/SubPage'
+import { OrganizeProjects } from '../../components/organize/OrganizeProjects'
 import { PROJECTS_DESK_PAGES } from '../../lib/dashboard/subPages'
 
 /**
@@ -71,12 +72,13 @@ const explain = (error: unknown) =>
     forbidden: 'The server does not agree you are an officer.',
   })
 
-type Part = 'all' | 'new' | 'again'
+type Part = 'all' | 'new' | 'again' | 'organize'
 
 const EYEBROW: Record<Part, string> = {
   all: '/ MANAGE · PROJECTS',
   new: '/ MANAGE · PROJECTS · NEW PROJECT',
   again: '/ MANAGE · PROJECTS · RUN ONE AGAIN',
+  organize: '/ MANAGE · PROJECTS · ORGANIZE',
 }
 
 export function OfficerProjectsPage({ part }: { part: Part }) {
@@ -118,6 +120,10 @@ export function OfficerProjectsPage({ part }: { part: Part }) {
           <DuplicateProject />
         </SubPage>
       </div>
+
+      {/* Mounted only while it's open, unlike the three above: a project just made on one of
+          them has to be on this list, and there's no long form here to lose. */}
+      {part === 'organize' && <OrganizeProjects />}
     </>
   )
 }

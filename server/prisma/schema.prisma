@@ -187,6 +187,7 @@ model User {
   sponsorContributions SponsorContribution[]   @relation("sponsorContributions")
   termVisits           TermVisit[]
   documentsAuthored    ProjectDocumentAuthor[]
+  projectHistory       ProjectSemesterPerson[]
   slicerProfiles       SlicerProfile[]
   slicerTraining       SlicerTraining?
 
@@ -429,9 +430,35 @@ model Project {
   /// against the guild's role list instead, which is the only place the mistake is catchable.
   discordRoleId String? @map("discord_role_id")
 
+  /// What officers decided on the ORGANIZE page, from here down to `newSlug`. Nothing public
+  /// reads any of it yet: the site shows `status`, `title`, `slug` and the row's own term until
+  /// its pages move to one project per build.
+  ///
+  /// Null while nobody has decided, which only a row older than the page can be.
+  archived Boolean?
+  /// Off the public pages, and still running for its crew and the officers.
+  hidden   Boolean  @default(false)
+  /// First on the projects list. Not `featured`, which already orders the live one.
+  pinned   Boolean  @default(false)
+
+  /// The newer row this one is an earlier semester of, once an officer has merged them. The row
+  /// keeps its roster, write-up and pictures, so splitting it out again is clearing this.
+  ///
+  /// One step only: the row pointed at never points anywhere itself, and
+  /// `src/projects/organize.ts` keeps it that way. `SetNull`, so deleting a project gives its
+  /// earlier semesters back as projects instead of taking them with it.
+  mergedIntoId String?   @map("merged_into_id")
+  mergedInto   Project?  @relation("mergedProjects", fields: [mergedIntoId], references: [id], onDelete: SetNull)
+  mergedFrom   Project[] @relation("mergedProjects")
+
+  /// The name and address picked for the merged project, or null to keep the row's own.
+  newTitle String? @map("new_title")
+  newSlug  String? @unique @map("new_slug")
+
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  semesters            ProjectSemester[]
   members              ProjectMember[]
   teams                Team[]
   events               Event[]
@@ -448,6 +475,58 @@ model Project {
   // Matches the default project listing order.
   @@index([featured, startedAt])
   @@map("projects")
+}
+
+/// One semester of a project: what the build did, and whoever was on it.
+///
+/// Every project has one for its own term, written with the project. Officers add the ones the
+/// site never recorded.
+///
+/// The roster of the project's own term isn't copied here. It's `ProjectMember` while people can
+/// still join and leave, and a copy would be wrong by the evening. `people` is the rest: names an
+/// officer added by hand.
+model ProjectSemester {
+  id        String  @id @default(uuid(7))
+  projectId String  @map("project_id")
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  termYear   Int    @map("term_year")
+  termSeason Season @map("term_season")
+
+  /// What happened, and how it did in competition. Plain text, either may be empty.
+  update  String?
+  results String?
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  people ProjectSemesterPerson[]
+
+  @@unique([projectId, termYear, termSeason])
+  @@map("project_semesters")
+}
+
+/// Somebody an officer put on a past semester's roster. The name is kept on the row because most
+/// of them never had an account, and it stays when an account goes, like a past officer's.
+///
+/// A record, not a membership: `rank` here grants nothing, and no permission check reads it.
+model ProjectSemesterPerson {
+  id         String          @id @default(uuid(7))
+  semesterId String          @map("semester_id")
+  semester   ProjectSemester @relation(fields: [semesterId], references: [id], onDelete: Cascade)
+
+  userId String? @map("user_id")
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  name  String
+  title String?
+  rank  ProjectMemberRank @default(MEMBER)
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([semesterId, userId])
+  @@index([userId])
+  @@map("project_semester_people")
 }
 
 /// How a project's meeting repeats. Which `Project.meeting*` columns each one reads is written on
@@ -2415,8 +2494,8 @@ model TermVisit {
   userId String @map("user_id")
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  termYear   Int    @map("term_year")
-  termSeason Season @map("term_season")
+  termYear   Int      @map("term_year")
+  termSeason Season   @map("term_season")
   firstAt    DateTime @map("first_at")
 
   @@id([userId, termYear, termSeason])

@@ -21,8 +21,9 @@ import { useDialogFocus } from '../../lib/useDialogFocus'
  *   - The backdrop closes it, same reason.
  *   - Focus moves in on open, stays in while Tab is pressed, and goes back out on close — see
  *     `useDialogFocus`.
- *   - Focus lands on the dismissing button, never the confirming one. Every use of this is
- *     destructive; a stray Enter should do nothing.
+ *   - Focus lands on the dismissing button, never the confirming one: nearly every use of this is
+ *     destructive, and a stray Enter should do nothing. `focusTitle` puts it on the title instead,
+ *     for a body long enough to push the buttons off a phone's screen.
  */
 export function ConfirmDialog({
   title,
@@ -31,6 +32,7 @@ export function ConfirmDialog({
   dismissLabel = 'GO BACK',
   tone = 'danger',
   busy = false,
+  focusTitle = false,
   onConfirm,
   onDismiss,
 }: {
@@ -47,14 +49,16 @@ export function ConfirmDialog({
   dismissLabel?: string
   tone?: 'danger' | 'primary'
   busy?: boolean
+  focusTitle?: boolean
   onConfirm: () => void
   onDismiss: () => void
 }) {
   const panelRef = useRef<HTMLDivElement>(null)
   const dismissRef = useRef<HTMLButtonElement>(null)
+  const titleRef = useRef<HTMLHeadingElement>(null)
   const titleId = useId()
 
-  useDialogFocus(panelRef, dismissRef, onDismiss)
+  useDialogFocus(panelRef, focusTitle ? titleRef : dismissRef, onDismiss)
 
   return (
     <div
@@ -72,9 +76,14 @@ export function ConfirmDialog({
         onClick={(event) => {
           event.stopPropagation()
         }}
-        className="border-rule bg-base-200 w-full max-w-[28rem] border p-6 shadow-2xl"
+        className="border-rule bg-base-200 max-h-full w-full max-w-[28rem] overflow-y-auto border p-6 shadow-2xl"
       >
-        <h2 id={titleId} className="mb-3 text-lg leading-snug font-bold text-pretty break-words">
+        <h2
+          ref={titleRef}
+          id={titleId}
+          tabIndex={focusTitle ? -1 : undefined}
+          className="mb-3 text-lg leading-snug font-bold text-pretty break-words outline-none"
+        >
           {title}
         </h2>
 

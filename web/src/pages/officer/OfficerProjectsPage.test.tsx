@@ -291,6 +291,24 @@ afterEach(() => {
 })
 
 describe('OfficerProjectsPage', () => {
+  it('reads the list to organize only while that page is open, and only for officers', async () => {
+    const fetch = stubDesk()
+    vi.stubGlobal('fetch', fetch)
+    const asked = () => fetch.mock.calls.filter(([input]) => urlOf(input).includes('/officer/organize'))
+
+    const { unmount } = renderPage(context(), 'all')
+    await screen.findByText('SHOW PAST PROJECTS (1)')
+    unmount()
+    renderPage(context('MEMBER'), 'organize').unmount()
+    expect(asked()).toHaveLength(0)
+
+    fetch.mockImplementation((input) =>
+      json(urlOf(input).includes('/officer/organize') ? { projects: [], suggestions: [] } : []),
+    )
+    renderPage(context(), 'organize')
+    expect(await screen.findByText('There are no projects yet.')).toBeInTheDocument()
+  })
+
   /**
    * The desk is officers only, all of it. It briefly had a second audience — somebody carrying a
    * `PROJECT_LEAD` roster label could start one project of their own — and both that label and

@@ -11,6 +11,7 @@ import {
 } from '../../discord/discordRoles.js'
 import { copyIfStored } from '../../files/files.js'
 import { appointLead } from '../../projects/projectLead.js'
+import { slugField, slugTaken } from '../../projects/projectSlug.js'
 import {
   DuesPlan,
   LoanStatus,
@@ -171,15 +172,7 @@ export const managedProjectSelect = {
 
 const createProject = z
   .object({
-    slug: z
-      .string()
-      .trim()
-      .toLowerCase()
-      .regex(
-        /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
-        'Slugs are lowercase words joined by hyphens, like "mars-rover".',
-      )
-      .max(60),
+    slug: slugField,
     title: z.string().trim().min(1).max(160),
     /**
      * Required, unlike the two below. This is the one line the projects list
@@ -230,7 +223,7 @@ officer.post(
     // Pre-checked rather than caught: Prisma 7's driver adapter buries P2002 in
     // three different shapes, and two officers racing to one slug isn't worth that
     // decoding. The loser of a genuine race gets the 500 and tries again.
-    if (await prisma.project.findUnique({ where: { slug: data.slug } })) {
+    if (await slugTaken(data.slug)) {
       throw new HTTPException(409, {
         message: 'A project already has that slug.',
       })
@@ -252,7 +245,13 @@ officer.post(
 
     const { meetingTimes: _times, ...fields } = data
     const project = await prisma.project.create({
-      data: { ...fields, ...scheduleCreate(schedule), ...term },
+      data: {
+        ...fields,
+        ...scheduleCreate(schedule),
+        ...term,
+        archived: false,
+        semesters: { create: term },
+      },
       select: managedProjectSelect,
     })
 
@@ -279,15 +278,7 @@ officer.post(
  * status would break the one case this route is for.
  */
 const duplicateProject = z.object({
-  slug: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .regex(
-      /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
-      'Slugs are lowercase words joined by hyphens, like "mars-rover".',
-    )
-    .max(60),
+  slug: slugField,
   /** Defaults to the original's. Offered because "Knightmare" run twice is two rows
       with one name, and some officers would rather say "Knightmare 2027". */
   title: z.string().trim().min(1).max(160).optional(),
@@ -371,7 +362,7 @@ officer.post(
     if (!source) throw new HTTPException(404, { message: 'No such project' })
 
     // Pre-checked for the same reason `POST /projects` pre-checks it.
-    if (await prisma.project.findUnique({ where: { slug } })) {
+    if (await slugTaken(slug)) {
       throw new HTTPException(409, {
         message: 'A project already has that slug.',
       })
@@ -408,6 +399,7 @@ officer.post(
       ),
     ])
 
+    const term = await termFor(named)
     const project = await prisma.project.create({
       data: {
         ...content,
@@ -416,7 +408,9 @@ officer.post(
         ...(title === undefined ? {} : { title }),
         ...(season === undefined ? {} : { season }),
         ...(discordRoleId === undefined ? {} : { discordRoleId }),
-        ...(await termFor(named)),
+        ...term,
+        archived: false,
+        semesters: { create: term },
         coverUrl: cover,
         status: ProjectStatus.IN_PROGRESS,
         featured: false,

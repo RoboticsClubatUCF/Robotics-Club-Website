@@ -55,7 +55,7 @@ import {
   leadTitleLapses,
   projectTitleProblem,
 } from '../../membership/titles.js'
-import { TERM_PAIRED, termFields, termsAgree } from '../../projects/projectTerm.js'
+import { semesterFor, TERM_PAIRED, termFields, termsAgree } from '../../projects/projectTerm.js'
 import { rateLimit } from '../../core/rateLimit.js'
 import {
   type AuthEnv,
@@ -465,7 +465,14 @@ projectManage.patch(
     const { meetingTimes: _times, ...fields } = patch
     const updated = await prisma.project.update({
       where: { id: project.id },
-      data: { ...fields, ...(schedule ? scheduleUpdate(schedule) : {}) },
+      data: {
+        ...fields,
+        ...(schedule ? scheduleUpdate(schedule) : {}),
+        // Rolled into another semester, the project has that one as well as the one it leaves.
+        ...(patch.termYear !== undefined && patch.termSeason !== undefined
+          ? { semesters: semesterFor(project.id, patch.termYear, patch.termSeason) }
+          : {}),
+      },
       // `description` is added to the shape here and only here. It's left out of
       // `managedProjectSelect` because that feeds `/me/projects`, which every
       // dashboard page loads, and a 20,000-character column per project is a payload

@@ -87,8 +87,9 @@ export function DeleteAccountPanel({ fullName }: { fullName: string }) {
       </ul>
 
       <p className={`${noteClass} mb-4`}>
-        Your name stays on the past officers page if it&rsquo;s there.
-        Rejoining later means signing up again from scratch.
+        Your name stays on the past officers page if it&rsquo;s there, and on
+        any past semester an officer added you to. Rejoining later means signing
+        up again from scratch.
       </p>
 
       <button

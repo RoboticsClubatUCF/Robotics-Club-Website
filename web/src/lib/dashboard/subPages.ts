@@ -67,6 +67,7 @@ export const PROJECTS_DESK_PAGES: readonly SubPage[] = [
   { label: 'ALL PROJECTS', to: '/dashboard/officer/projects' },
   { label: 'NEW PROJECT', to: '/dashboard/officer/projects/new' },
   { label: 'RUN ONE AGAIN', to: '/dashboard/officer/projects/again' },
+  { label: 'ORGANIZE', to: '/dashboard/officer/projects/organize' },
 ]
 
 export const PRINT_QUEUE_PAGES: readonly SubPage[] = [

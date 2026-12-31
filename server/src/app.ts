@@ -24,6 +24,7 @@ import { heroSlides } from './routes/officer/heroSlides.js'
 import { lab } from './routes/public/lab.js'
 import { me } from './routes/member/me.js'
 import { officer } from './routes/officer/officer.js'
+import { organize } from './routes/officer/organize.js'
 import { pastOfficers } from './routes/officer/pastOfficers.js'
 import { printQueue } from './routes/officer/printQueue.js'
 import { openproject } from './routes/webhooks/openproject.js'
@@ -168,6 +169,8 @@ app.route('/api/officer/about', aboutPage)
 app.route('/api/officer/sponsors', sponsorsAdmin)
 // And once more. The past officers list on `/officers`, kept by hand.
 app.route('/api/officer/past-officers', pastOfficers)
+// The projects desk's ORGANIZE page: merging, archiving and hiding projects, and their history.
+app.route('/api/officer/organize', organize)
 // And the printers, processes and filaments the slicer offers, which the worker resolves.
 app.route('/api/officer/slicer-profiles', slicerProfiles)
 // What the club did, semester by semester.

@@ -550,6 +550,7 @@ async function writeEverything(
             termYear: p.termYear,
             termSeason: p.termSeason as Season,
             season: p.season,
+            semesters: { create: { termYear: p.termYear, termSeason: p.termSeason as Season } },
             status: p.status,
             coverUrl: p.coverUrl,
             // The old row's one link, as the resource row it is now rather than
