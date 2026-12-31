@@ -219,6 +219,7 @@ function App() {
               <Route path="officer/projects" element={<OfficerProjectsPage part="all" />} />
               <Route path="officer/projects/new" element={<OfficerProjectsPage part="new" />} />
               <Route path="officer/projects/again" element={<OfficerProjectsPage part="again" />} />
+              <Route path="officer/projects/organize" element={<OfficerProjectsPage part="organize" />} />
               <Route path="officer/print" element={<OfficerPrintQueuePage />} />
               {/* Under the queue, like the survey's questions under the survey: the same
                   officers, and PRINT QUEUE stays lit while either is open. */}

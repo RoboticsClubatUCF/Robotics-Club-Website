@@ -1761,6 +1761,76 @@ export type ApiPastOfficerList = {
   seats: string[]
 }
 
+/** One semester, wherever a project's history is drawn. */
+export type ApiProjectTerm = {
+  termYear: number
+  termSeason: Season
+}
+
+/** A project on the officers' ORGANIZE page, with every row merged into it counted as one. */
+export type ApiOrganizedProject = {
+  id: string
+  slug: string
+  /** The name it will go by, which isn't on the public site yet if an officer picked it. */
+  title: string
+  /** The address picked for it, or null for the one it has. */
+  newSlug: string | null
+  /** Null until an officer decides. */
+  archived: boolean | null
+  hidden: boolean
+  pinned: boolean
+  /** Newest first. */
+  semesters: ApiProjectTerm[]
+}
+
+/** `GET /api/officer/organize`, and what every write to the list answers with. */
+export type ApiOrganizer = {
+  projects: ApiOrganizedProject[]
+  /** Projects that share a name, as groups of ids. */
+  suggestions: string[][]
+}
+
+/** What merging some projects would make. */
+export type ApiMergePreview = {
+  title: string
+  slug: string
+  /** The row that stays as it is: the newest one. */
+  keeps: { id: string; term: string }
+  semesters: (ApiProjectTerm & { title: string })[]
+  /** Names. People who were only on an older semester. */
+  losesRole: string[]
+}
+
+export type ApiSemesterPerson = {
+  /** Null for the project's own roster, which its manage page looks after. */
+  id: string | null
+  name: string
+  title: string | null
+  rank: ProjectMemberRank
+  /** Whether the public roster may name them. */
+  listed: boolean
+}
+
+export type ApiProjectSemester = ApiProjectTerm & {
+  /** The row that holds it, which is what a write names. */
+  projectId: string
+  update: string | null
+  results: string | null
+  /** Where it came from, when a merge brought it in. */
+  source: { id: string; title: string; slug: string } | null
+  /** Filed with the project rather than added by an officer, so it can't be removed. */
+  recorded: boolean
+  people: ApiSemesterPerson[]
+}
+
+/** `GET /api/officer/organize/:id`, and what every write to a semester answers with. */
+export type ApiProjectHistory = {
+  id: string
+  title: string
+  slug: string
+  semesters: ApiProjectSemester[]
+}
+
 /**
  * Whether this visitor may still write to the club, from `GET /api/contact`.
  *
